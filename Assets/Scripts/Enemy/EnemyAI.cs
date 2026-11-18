@@ -1,0 +1,429 @@
+using System;
+using UnityEngine;
+using UnityEngine.AI;
+using Random = UnityEngine.Random;
+
+namespace FPSGame
+{
+    // 역할에 따라 거점을 지키거나 측면 이동, 우회, 고지대 저격을 선택
+    [RequireComponent(typeof(NavMeshAgent))]
+    public class EnemyAI : MonoBehaviour, IDamageable
+    {
+        public float maxHealth = 40, sightRange = 30, attackRange = 12, rotationSpeed = 9;
+        public int scoreValue = 100;
+        public float aimToleranceDegrees = 4, aimHoldTime = .2f;
+        public WeaponController enemyWeapon;
+        public GameObject supplyPickupPrefab;
+        [Range(0, 1)] public float dropChance = .35f;
+        public EnemyRole role;
+        public bool IsDead => isDead;
+        public bool IsAlerted => alerted;
+        public DungeonRoom Encounter => encounter;
+        public int ShotsFired { get; private set; }
+        public bool SimulationActive { get; private set; } = true;
+        public bool HasRecentThreat => alerted && Time.time - lastSeenAt < 6;
+        public int SimulationTicks { get; private set; }
+        public int SightChecks { get; private set; }
+        public bool IsTelegraphing => chargeStarted >= 0;
+        public string CurrentAction { get; private set; }
+        public Vector3 ChosenDestination { get; private set; }
+        public Vector3 Anchor { get; private set; }
+        public Transform[] TacticalPoints { get; private set; } = Array.Empty<Transform>();
+        public event Action<EnemyAI> Died;
+        float currentHealth, alignedSince = -1, visibleSince = -1, nextMoveAt, nextBurstAt, nextShotAt, chargeStarted = -1, nextSniperMove;
+        DungeonRoom encounter;
+        int remainingBurst;
+        float strafeSign = 1;
+        bool alerted;
+        float homeYaw, firstAttackAt, lastSeenAt, nextPatrolAt, evadeUntil;
+        Vector3 lastKnownPlayer;
+        Vector3 TacticalTarget => alerted ? lastKnownPlayer : Anchor;
+        bool isDead;
+        NavMeshAgent agent;
+        Transform playerTransform;
+        PlayerController playerTarget;
+        Vector3 PlayerAimPoint => playerTarget != null ? playerTarget.AimPoint : playerTransform.position + Vector3.up;
+        Vector3 roomCenter;
+        Vector2 roomSize = new Vector2(28, 28);
+        LineRenderer laser;
+        static Material laserMaterial;
+        Animator[] simulationAnimators;
+        DungeonEnemyVisual simulationVisual;
+        readonly RaycastHit[] sightHits = new RaycastHit[32];
+        float nextPerceptionAt;
+
+        void Awake() { agent = GetComponent<NavMeshAgent>(); currentHealth = maxHealth; }
+        void OnEnable() { alignedSince = visibleSince = -1; }
+        void OnDisable() { HideLaser(); chargeStarted = -1; remainingBurst = 0; alignedSince = visibleSince = -1; }
+        void Start()
+        {
+            var player = FindFirstObjectByType<PlayerController>();
+            playerTarget = player;
+            if (player != null) playerTransform = player.transform;
+            agent.updateRotation = false; agent.stoppingDistance = .35f;
+            if (Anchor == Vector3.zero) Anchor = transform.position;
+            homeYaw = transform.eulerAngles.y;
+        }
+        public void ConfigureDungeon(float health) { maxHealth = currentHealth = health; }
+        public void ConfigureTactics(EnemyRole value, Vector3 center, Vector2 size, Transform[] points)
+        {
+            role = value; roomCenter = center; roomSize = size; Anchor = transform.position; TacticalPoints = points;
+            agent.speed = role == EnemyRole.Skirmisher ? 4.6f : role == EnemyRole.Flanker ? 4.1f : role == EnemyRole.Sniper ? 2.4f : 3;
+            agent.acceleration = 14; agent.updateRotation = false; agent.stoppingDistance = .35f;
+            sightRange = role == EnemyRole.Sniper ? 60 : 34;
+            enemyWeapon.isPlayerWeapon = false; enemyWeapon.useProjectiles = true;
+            enemyWeapon.fireRate = role == EnemyRole.Sniper ? 4.5f : role == EnemyRole.Skirmisher ? .4f : role == EnemyRole.Flanker ? .65f : .5f;
+            enemyWeapon.damage = role == EnemyRole.Sniper ? 22 : role == EnemyRole.Flanker ? 6 : role == EnemyRole.Skirmisher ? 7 : 9;
+            enemyWeapon.projectileSpeed = role == EnemyRole.Sniper ? 45 : 24;
+            enemyWeapon.pelletsCount = role == EnemyRole.Flanker ? 2 : 1;
+            enemyWeapon.spreadAngle = role == EnemyRole.Flanker ? 4 : role == EnemyRole.Sniper ? 0 : 1;
+            strafeSign = UnityEngine.Random.value < .5f ? -1 : 1;
+        }
+
+        public void SetEncounter(DungeonRoom room, float damageScale)
+        {
+            encounter = room;
+            enemyWeapon.damage *= damageScale;
+        }
+
+        // 외형과 충돌체는 남겨 두고 멀리 있는 적의 연산만 중지
+        public void SetSimulationActive(bool active)
+        {
+            if (isDead || SimulationActive == active) return;
+            if (simulationAnimators == null)
+            {
+                simulationAnimators = GetComponentsInChildren<Animator>();
+                simulationVisual = GetComponent<DungeonEnemyVisual>();
+                foreach (var animator in simulationAnimators) if (animator.enabled) animator.Update(0);
+            }
+            SimulationActive = active;
+            if (active)
+            {
+                if (agent != null) agent.enabled = true;
+                foreach (var animator in simulationAnimators) animator.enabled = true;
+                if (simulationVisual != null) simulationVisual.enabled = true;
+                if (enemyWeapon != null) enemyWeapon.enabled = true;
+                enabled = true;
+            }
+            else
+            {
+                Stop();
+                if (agent != null && agent.enabled) { if (agent.isOnNavMesh) agent.ResetPath(); agent.enabled = false; }
+                if (simulationVisual != null) simulationVisual.enabled = false;
+                foreach (var animator in simulationAnimators) animator.enabled = false;
+                if (enemyWeapon != null) enemyWeapon.enabled = false;
+                enabled = false;
+            }
+        }
+
+        public DamageTeam Team => DamageTeam.Enemy;
+        void Update()
+        {
+            if (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive) return;
+            SimulationTicks++;
+            if (isDead || playerTransform == null || GameManager.Instance == null || GameManager.Instance.IsGameOver()) { Stop(); HideLaser(); return; }
+            if (encounter != null && !RogueliteGame.Instance.IsPlaying) { Stop(); return; }
+            if (!alerted)
+            {
+                if (Time.time < nextPerceptionAt) { Patrol(); return; }
+                nextPerceptionAt = Time.time + .12f;
+                Vector3 toPlayer = playerTransform.position - transform.position; toPlayer.y = 0;
+                bool facing = toPlayer.magnitude <= 4 || Vector3.Angle(transform.forward, toPlayer) <= 60;
+                if ((encounter == null || encounter.CanNoticePlayer) && toPlayer.magnitude <= sightRange && facing && HasSight(transform.position + Vector3.up * 1.5f))
+                    Notice(playerTransform.position, false, true);
+                else { Patrol(); return; }
+            }
+            agent.speed = role == EnemyRole.Skirmisher ? 4.6f : role == EnemyRole.Flanker ? 4.1f : role == EnemyRole.Sniper ? 2.4f : 3;
+            float distance = Vector3.Distance(transform.position, playerTransform.position);
+            Transform muzzle = enemyWeapon != null && enemyWeapon.muzzlePoint != null ? enemyWeapon.muzzlePoint : transform;
+            // 머리만 보이고 총구는 엄폐물에 가려진 경우에도 위치를 바꿈
+            bool visible = distance <= sightRange && HasSight(muzzle.position);
+            if (visible) { lastKnownPlayer = playerTransform.position; lastSeenAt = Time.time; }
+            else if (Time.time - lastSeenAt > 5) { alerted = false; alignedSince = visibleSince = -1; HideLaser(); Patrol(); return; }
+            distance = Vector3.Distance(transform.position, TacticalTarget);
+            MoveTactically(visible, distance);
+            Vector3 horizontal = TacticalTarget - transform.position; horizontal.y = 0;
+            if (horizontal.sqrMagnitude > .001f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), Time.deltaTime * rotationSpeed);
+            if (!visible || enemyWeapon == null) { alignedSince = visibleSince = -1; chargeStarted = -1; remainingBurst = 0; HideLaser(); return; }
+            if (visibleSince < 0) visibleSince = Time.time;
+            Vector3 direction = PlayerAimPoint - muzzle.position;
+            if (direction.sqrMagnitude > .001f)
+                enemyWeapon.transform.rotation = Quaternion.Slerp(enemyWeapon.transform.rotation, Quaternion.FromToRotation(muzzle.forward, direction.normalized) * enemyWeapon.transform.rotation, Time.deltaTime * rotationSpeed);
+            bool aligned = Vector3.Angle(muzzle.forward, direction) <= aimToleranceDegrees && Vector3.Angle(transform.forward, horizontal) <= 12;
+            if (!aligned) { alignedSince = -1; chargeStarted = -1; HideLaser(); return; }
+            if (alignedSince < 0) alignedSince = Time.time;
+            if (Time.time < firstAttackAt || Time.time - visibleSince < .35f || Time.time - alignedSince < aimHoldTime) return;
+            if (role == EnemyRole.Sniper) SniperAttack(muzzle); else BurstAttack();
+        }
+
+        // 발견 전에도 움직이고 둘러봄. 플레이어 위치를 계속 따라보지는 않음
+        void Patrol()
+        {
+            CurrentAction = role == EnemyRole.Sniper ? "경계" : "순찰";
+            HideLaser(); alignedSince = visibleSince = -1;
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh) return;
+            agent.speed = 1.6f;
+            if (role == EnemyRole.Sniper) Stop();
+            else if (Time.time >= nextPatrolAt)
+            {
+                nextPatrolAt = Time.time + Random.Range(2.5f, 4);
+                Vector3 offset = Quaternion.Euler(0, homeYaw + Random.Range(-65, 65), 0) * Vector3.forward * 1.7f;
+                MoveTo(Anchor + offset);
+            }
+            Vector3 look = agent.velocity.sqrMagnitude > .1f ? agent.velocity : Quaternion.Euler(0, homeYaw + Mathf.Sin(Time.time * .5f + Anchor.x) * 35, 0) * Vector3.forward;
+            look.y = 0;
+            if (look.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(look), Time.deltaTime * 2);
+        }
+
+        void Notice(Vector3 position, bool hit, bool share)
+        {
+            if (isDead) return;
+            SetSimulationActive(true);
+            bool wasAlerted = alerted;
+            alerted = true; lastKnownPlayer = position; lastSeenAt = Time.time;
+            if (!wasAlerted) { firstAttackAt = Time.time + (hit ? .25f : .85f); alignedSince = visibleSince = -1; nextMoveAt = 0; }
+            else if (hit) firstAttackAt = Mathf.Min(firstAttackAt, Time.time + .25f);
+            if (!wasAlerted && share && encounter != null) encounter.AlertNearby(this, position);
+        }
+
+        public void ReceiveAlert(Vector3 position) { if (encounter == null || encounter.CanFight) Notice(position, false, false); }
+        public void HearGunfire(Vector3 position) { if (Vector3.Distance(transform.position, position) <= 22) Notice(position, false, true); }
+
+        void MoveTactically(bool visible, float distance)
+        {
+            if (agent == null || !agent.enabled || !agent.isOnNavMesh) return;
+            if (Time.time < evadeUntil) return;
+            if (role == EnemyRole.Sniper)
+            {
+                CurrentAction = visible ? "고지대 조준" : "저격 위치 변경";
+                if (visible) { Stop(); return; }
+                if (Time.time >= nextSniperMove) { nextSniperMove = Time.time + 2.5f; MoveTo(BestPosition(true)); }
+                return;
+            }
+            if (Time.time < nextMoveAt) return;
+            nextMoveAt = Time.time + (role == EnemyRole.Skirmisher ? .75f : 1.1f);
+            Vector3 away = transform.position - TacticalTarget; away.y = 0; away.Normalize();
+            Vector3 side = Vector3.Cross(Vector3.up, away) * strafeSign;
+            if (role == EnemyRole.Skirmisher)
+            {
+                CurrentAction = "측면 이동 사격";
+                if (UnityEngine.Random.value < .4f) strafeSign *= -1;
+                Vector3 spacing = distance < 8 ? away * 3 : distance > 18 ? -away * 4 : Vector3.zero;
+                if (!MoveTo(transform.position + side * 4.5f + spacing))
+                {
+                    strafeSign = -strafeSign;
+                    MoveTo(transform.position - side * 4.5f + spacing);
+                }
+            }
+            else if (role == EnemyRole.Flanker)
+            {
+                CurrentAction = "측면 우회";
+                MoveTo(!visible || distance > 11 ? BestPosition(false) : transform.position + side * 3.5f - away * 1.5f);
+                strafeSign *= -1;
+            }
+            else
+            {
+                CurrentAction = "엄폐 지점 방어";
+                if (!visible) MoveTo(BestPosition(false));
+                else if (distance < 7) MoveTo(transform.position + away * 3 + side * 2);
+                else Stop();
+            }
+        }
+
+        Vector3 BestPosition(bool upper)
+        {
+            if (TacticalPoints.Length == 0) return Anchor;
+            Transform best = TacticalPoints[0]; float bestScore = float.NegativeInfinity;
+            foreach (var t in TacticalPoints)
+            {
+                float visibleScore = playerTransform != null && Time.time - lastSeenAt < 1 && HasSight(t.position + Vector3.up * 1.5f) ? 20 : 0;
+                float travel = Vector3.Distance(t.position, transform.position);
+                float score = visibleScore + (travel > 3 ? 7 : -10) - Mathf.Abs(Vector3.Distance(t.position, TacticalTarget) - (upper ? 22 : 12)) * .4f - travel * .15f;
+                if (score > bestScore) { bestScore = score; best = t; }
+            }
+            return best.position;
+        }
+        bool MoveTo(Vector3 desired)
+        {
+            desired.x = Mathf.Clamp(desired.x, roomCenter.x - roomSize.x / 2 + 3, roomCenter.x + roomSize.x / 2 - 3);
+            desired.z = Mathf.Clamp(desired.z, roomCenter.z - roomSize.y / 2 + 3, roomCenter.z + roomSize.y / 2 - 3);
+            desired.y = Anchor.y;
+            if (!NavMesh.SamplePosition(desired, out var hit, 2, NavMesh.AllAreas) || Mathf.Abs(hit.position.y - Anchor.y) > .8f) return false;
+            agent.isStopped = false; ChosenDestination = hit.position; agent.SetDestination(hit.position);
+            return true;
+        }
+        void Stop() { if (agent != null && agent.enabled && agent.isOnNavMesh) agent.isStopped = true; }
+
+        void BurstAttack()
+        {
+            if (Time.time < nextBurstAt || Time.time < nextShotAt) return;
+            int count = remainingBurst == 0 ? (role == EnemyRole.Flanker ? 1 : 2) : remainingBurst;
+            if (encounter != null && !encounter.TryBeginAttack(this, (count - 1) * enemyWeapon.fireRate + .2f)) return;
+            if (remainingBurst == 0) remainingBurst = count;
+            if (!enemyWeapon.Fire()) return;
+            ShotsFired++;
+            remainingBurst--; nextShotAt = Time.time + enemyWeapon.fireRate;
+            if (remainingBurst == 0) nextBurstAt = Time.time + (role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
+        }
+        void SniperAttack(Transform muzzle)
+        {
+            if (Time.time < nextBurstAt) { HideLaser(); return; }
+            if (chargeStarted < 0)
+            {
+                if (encounter != null && !encounter.TryBeginAttack(this, 1.3f)) return;
+                chargeStarted = Time.time;
+            }
+            ShowLaser(muzzle);
+            if (Time.time - chargeStarted < 1.1f) return;
+            if (enemyWeapon.Fire()) { ShotsFired++; nextBurstAt = Time.time + 4.5f + Random.Range(0, .7f); chargeStarted = -1; HideLaser(); }
+        }
+        bool HasSight(Vector3 origin)
+        {
+            if (playerTransform == null) return false;
+            SightChecks++;
+            Vector3 target = PlayerAimPoint;
+            var hits = sightHits;
+            int count = Physics.RaycastNonAlloc(origin, (target - origin).normalized, hits, Vector3.Distance(origin, target), ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length) { hits = Physics.RaycastAll(origin, (target - origin).normalized, Vector3.Distance(origin, target), ~0, QueryTriggerInteraction.Ignore); count = hits.Length; }
+            float nearest = float.PositiveInfinity; bool playerHit = false;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = hits[i];
+                if (hit.collider.GetComponentInParent<EnemyAI>() != null || hit.collider.GetComponentInParent<Projectile>() != null) continue;
+                if (hit.distance < nearest) { nearest = hit.distance; playerHit = hit.collider.GetComponentInParent<PlayerController>() != null; }
+            }
+            return playerHit;
+        }
+        void ShowLaser(Transform muzzle)
+        {
+            if (laser == null)
+            {
+                var root = new GameObject("Sniper Aim Warning"); root.transform.SetParent(transform);
+                laser = root.AddComponent<LineRenderer>(); laser.positionCount = 2; laser.useWorldSpace = true; laser.startWidth = laser.endWidth = .025f;
+                if (laserMaterial == null) laserMaterial = new Material(Shader.Find("Sprites/Default"));
+                laser.sharedMaterial = laserMaterial;
+            }
+            laser.enabled = true;
+            Color color = Color.Lerp(new Color(1, .55f, .15f, .5f), new Color(1, .08f, .04f, .9f), (Time.time - chargeStarted) / 1.1f);
+            laser.startColor = laser.endColor = color;
+            laser.SetPosition(0, muzzle.position); laser.SetPosition(1, PlayerAimPoint);
+        }
+        void HideLaser() { if (laser != null) laser.enabled = false; }
+
+        public void TakeDamage(float damageAmount)
+        {
+            if (isDead) return;
+            SetSimulationActive(true);
+            if (role == EnemyRole.Skirmisher) { strafeSign = -strafeSign; nextMoveAt = 0; }
+
+            currentHealth -= damageAmount;
+            currentHealth = Mathf.Max(currentHealth, 0f);
+
+            if (currentHealth <= 0f)
+            {
+                Die();
+            }
+            else
+            {
+                if (playerTransform == null) { var player = FindFirstObjectByType<PlayerController>(); playerTarget = player; if (player != null) playerTransform = player.transform; }
+                if (playerTransform != null) Notice(playerTransform.position, true, true);
+                if (isActiveAndEnabled && agent != null && agent.enabled && agent.isOnNavMesh)
+                {
+                    Vector3 away = transform.position - TacticalTarget; away.y = 0;
+                    Vector3 side = Vector3.Cross(Vector3.up, away.normalized) * strafeSign;
+                    agent.speed = role == EnemyRole.Sniper ? 2.4f : 4;
+                    MoveTo(role == EnemyRole.Sniper ? BestPosition(true) : transform.position + side * 3);
+                    evadeUntil = Time.time + .6f;
+                }
+            }
+        }
+
+        // 사망 처리
+        private void Die()
+        {
+            isDead = true;
+            HideLaser();
+            
+            if (agent != null)
+            {
+                if (agent.isActiveAndEnabled && agent.isOnNavMesh)
+                {
+                    agent.isStopped = true;
+                }
+                agent.enabled = false;
+            }
+
+            Collider col = GetComponent<Collider>();
+            if (col != null)
+            {
+                col.enabled = false;
+            }
+
+            if (GameManager.Instance != null)
+            {
+                GameManager.Instance.AddScore(scoreValue);
+            }
+
+            SpawnDropItem();
+            Died?.Invoke(this);
+            StartCoroutine(PlayDeathAnimation());
+        }
+
+        // 설정된 확률에 따라 보급 아이템 생성
+        private void SpawnDropItem()
+        {
+            if (Random.value > dropChance) return;
+
+            if (supplyPickupPrefab != null)
+            {
+                Vector3 spawnPos = transform.position + Vector3.up * 0.5f;
+                Instantiate(supplyPickupPrefab, spawnPos, Quaternion.identity);
+            }
+        }
+
+        // 사망 애니메이션
+        private System.Collections.IEnumerator PlayDeathAnimation()
+        {
+            float duration = 0.4f;
+            float elapsed = 0f;
+
+            Vector3 tipDirection = transform.forward;
+            if (playerTransform != null)
+            {
+                tipDirection = (transform.position - playerTransform.position).normalized;
+                tipDirection.y = 0;
+            }
+            if (tipDirection == Vector3.zero) tipDirection = Vector3.forward;
+
+            Vector3 rotationAxis = Vector3.Cross(Vector3.up, tipDirection).normalized;
+            if (rotationAxis == Vector3.zero) rotationAxis = Vector3.right;
+
+            Quaternion startRotation = transform.rotation;
+            Quaternion targetRotation = Quaternion.AngleAxis(90f, rotationAxis) * startRotation;
+
+            while (elapsed < duration)
+            {
+                transform.rotation = Quaternion.Slerp(startRotation, targetRotation, elapsed / duration);
+                elapsed += Time.deltaTime;
+                yield return null;
+            }
+            transform.rotation = targetRotation;
+
+            yield return new WaitForSeconds(0.2f);
+
+            elapsed = 0f;
+            float sinkDuration = 0.8f;
+            Vector3 startPos = transform.position;
+            Vector3 targetPos = startPos - Vector3.up * 2f;
+
+            while (elapsed < sinkDuration)
+            {
+                transform.position = Vector3.Lerp(startPos, targetPos, elapsed / sinkDuration);
+                elapsed += Time.deltaTime;
+                yield return null;
+            }
+
+            Destroy(gameObject);
+        }
+    }
+}

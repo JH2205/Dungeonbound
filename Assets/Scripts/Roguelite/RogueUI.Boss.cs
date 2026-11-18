@@ -1,0 +1,57 @@
+using UnityEngine;
+using UnityEngine.UI;
+using TMPro;
+
+namespace FPSGame
+{
+    public partial class RogueUI
+    {
+        RectTransform bossHUD, cinemaRoot;
+        Image cinemaFade;
+        Slider bossHP;
+        TextMeshProUGUI bossTitle, bossAction, cinemaName;
+        GameObject[] regularHUD;
+        bool wasIntro;
+        void BuildBossHUD(RectTransform root)
+        {
+            var list = new System.Collections.Generic.List<GameObject>();
+            foreach (Transform child in root) if (child != panel.parent) list.Add(child.gameObject);
+            regularHUD = list.ToArray();
+            bossHUD = Box(root, new Vector2(0, -25), new Vector2(590, 90), new Vector2(.5f, 1), new Color(.02f,.025f,.04f,.7f));
+            bossTitle = Label(bossHUD, "", new Vector2(0, -4), new Vector2(580, 28), 22, new Vector2(.5f, 1), TextAlignmentOptions.Center);
+            var back = Box(bossHUD, new Vector2(0, -36), new Vector2(540, 13), new Vector2(.5f, 1), new Color(.15f,.07f,.07f));
+            var fill = Box(back, Vector2.zero, new Vector2(540, 13), new Vector2(0,.5f), new Color(.8f,.15f,.15f));
+            fill.anchorMin = Vector2.zero; fill.anchorMax = Vector2.one; fill.offsetMin = fill.offsetMax = Vector2.zero;
+            bossHP = back.gameObject.AddComponent<Slider>(); bossHP.fillRect = fill; bossHP.minValue = 0; bossHP.maxValue = 1; bossHP.interactable = false;
+            bossAction = Label(bossHUD, "", new Vector2(0, 5), new Vector2(580, 30), 16, new Vector2(.5f,0), TextAlignmentOptions.Center);
+            bossHUD.gameObject.SetActive(false);
+            cinemaRoot = Box(root, Vector2.zero, Vector2.zero, new Vector2(.5f,.5f), Color.clear);
+            cinemaRoot.name = "Boss Cinematic"; cinemaRoot.anchorMin = Vector2.zero; cinemaRoot.anchorMax = Vector2.one; cinemaRoot.offsetMin = cinemaRoot.offsetMax = Vector2.zero;
+            Box(cinemaRoot, Vector2.zero, new Vector2(1800, 95), new Vector2(.5f,1), Color.black);
+            Box(cinemaRoot, Vector2.zero, new Vector2(1800, 120), new Vector2(.5f,0), Color.black);
+            cinemaName = Label(cinemaRoot, "", new Vector2(0, 125), new Vector2(1200, 75), 48, new Vector2(.5f,0), TextAlignmentOptions.Center); cinemaName.color = gold;
+            Label(cinemaRoot, "SPACE 길게 눌러 건너뛰기   ·   ESC 일시 정지", new Vector2(0, 34), new Vector2(1000, 35), 18, new Vector2(.5f,0), TextAlignmentOptions.Center);
+            var fade = Box(cinemaRoot, Vector2.zero, Vector2.zero, new Vector2(.5f,.5f), Color.clear);
+            fade.anchorMin = Vector2.zero; fade.anchorMax = Vector2.one; fade.offsetMin = fade.offsetMax = Vector2.zero; cinemaFade = fade.GetComponent<Image>();
+            cinemaRoot.gameObject.SetActive(false);
+            // 메뉴는 컷신 위에서 동작
+            panel.parent.SetAsLastSibling();
+        }
+        void UpdateBossHUD()
+        {
+            var encounter = Game.generator != null ? Game.generator.Boss : null;
+            bool intro = Game.CinematicActive && encounter != null;
+            if (intro != wasIntro) { foreach (var item in regularHUD) if (item != null) item.SetActive(!intro); wasIntro = intro; }
+            cinemaRoot.gameObject.SetActive(intro);
+            if (intro) { cinemaName.text = encounter.BossName; cinemaFade.color = new Color(0,0,0,encounter.Fade); }
+            bool fighting = encounter != null && encounter.State == BossEncounterState.Fighting && Game.IsPlaying;
+            bossHUD.gameObject.SetActive(fighting);
+            if (fighting && encounter.Health != null)
+            {
+                bossHP.value = encounter.Health.Current / encounter.Health.Maximum;
+                bossTitle.text = encounter.BossName + (encounter.Actor.PhaseTwo ? "  ·  2단계" : "");
+                bossAction.text = encounter.Actor.ActionName;
+            }
+        }
+    }
+}

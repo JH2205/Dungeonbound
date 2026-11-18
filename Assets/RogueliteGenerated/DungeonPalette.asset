@@ -1,0 +1,39 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 123f6d0e7b539e74090df033806ff4b0, type: 3}
+  m_Name: DungeonPalette
+  m_EditorClassIdentifier: Assembly-CSharp::FPSGame.DungeonPalette
+  floor: {fileID: 919132149155446097, guid: d0eab57828c465d42b99693641bb1d0a, type: 3}
+  wall: {fileID: 919132149155446097, guid: 7641e3c65eb4d7541a45e017bd4dabaa, type: 3}
+  column: {fileID: 919132149155446097, guid: 4b17926c6d048f545900ecff421df755, type: 3}
+  box: {fileID: 919132149155446097, guid: 22bc6ee9d31743d439ede5190f8ae068, type: 3}
+  barrel: {fileID: 919132149155446097, guid: 8cdbb1c0f103d2f4bb2009d3e1310d22, type: 3}
+  torch: {fileID: 919132149155446097, guid: a58c1493cc453184aacf81c1548be309, type: 3}
+  chest: {fileID: 919132149155446097, guid: 703c81154e32abd43af5cd17499e8ba4, type: 3}
+  coins: {fileID: 919132149155446097, guid: e14adc60636221442a8eae31dc71ebe5, type: 3}
+  rifleman: {fileID: 951095124653088785, guid: 7a3eb1b3fadb78e45b7c3bdb7b3c6c7c, type: 3}
+  skirmisher: {fileID: 4630227468142571803, guid: 00d5afa3701b3de459d19827f529adde, type: 3}
+  sniper: {fileID: 5334498230456424424, guid: 34cb810a3fee73c4498bb8d77ccea170, type: 3}
+  flanker: {fileID: 6120199234790818514, guid: fd56815982bcf3f458db179f7cb35e2a, type: 3}
+  bosses:
+  - {fileID: 3707136724415267362, guid: c104743d8a516f640bcd74428f119342, type: 3}
+  - {fileID: 5106146896812442566, guid: c021f1f0bffe22846b8bdf22aba63788, type: 3}
+  - {fileID: 1564343849114056870, guid: 36c3800dfb6a78a40b7bf96a14529912, type: 3}
+  bossAgentTypeID: 1981401
+  atlas: {fileID: 2100000, guid: da0fb3795af6d744abc2527aaaa4f2e6, type: 2}
+  stone: {fileID: 2100000, guid: fa9111d18968f374e9b671520c6a5d1e, type: 2}
+  iron: {fileID: 2100000, guid: 62623742c1f7cd948a920fc74d053311, type: 2}
+  seal: {fileID: 2100000, guid: 91e55bb080da6d548b1d39f2ceb67670, type: 2}
+  portal: {fileID: 2100000, guid: 5b2ec76f62049184599b4cbf7e95cc4e, type: 2}
+  font: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
+  torchPlateRatio: {x: 0.000016887983, y: 0.36135834, z: -0.49999666}
+  torchHeadRatio: {x: 0.004630666, y: 0.8601023, z: 0.015761642}

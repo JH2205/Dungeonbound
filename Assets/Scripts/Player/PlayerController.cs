@@ -1,0 +1,361 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+namespace FPSGame
+{
+    // 플레이어 입력, 이동, 시점, 체력 처리
+    [RequireComponent(typeof(Rigidbody), typeof(CapsuleCollider), typeof(PlayerInput))]
+    public class PlayerController : MonoBehaviour, IDamageable
+    {
+        [Header("Movement")]
+        public float walkSpeed = 6f;
+        public float sprintSpeed = 10f;
+        public float gravity = 9.81f;
+        public float jumpHeight = 1.8f;
+        public float acceleration = 60f;
+        public float deceleration = 80f;
+        [Range(0, 1)] public float airControl = .65f;
+        public float groundProbeDistance = .12f;
+        public float maxGroundAngle = 50f;
+        public float jumpBufferTime = .12f;
+        public float coyoteTime = .1f;
+        public LayerMask groundLayers = ~0;
+
+        [Header("Crouch and Dodge")]
+        public float crouchSpeed = 3f;
+        public float crouchHeight = 1.15f;
+        public float dodgeHeight = 1.05f;
+        public float dodgeSpeed = 12f;
+        public float dodgeDuration = .48f;
+        public float dodgeRecovery = .7f;
+        public float postureCameraSpeed = 14f;
+
+        [Header("Stamina")]
+        public float maxStamina = 100f;
+        public float dodgeStaminaCost = 35f;
+        public float sprintStaminaPerSecond = 18f;
+        public float staminaRecoveryPerSecond = 20f;
+        public float staminaRecoveryDelay = 1.3f;
+        public float sprintResumeStamina = 20f;
+
+        [Header("Camera Look")]
+        public Transform playerCamera;
+        public float mouseSensitivity = .15f;
+        public float gamepadLookSpeed = 180f;
+        public float upperLookLimit = 80f;
+        public float lowerLookLimit = -80f;
+
+        [Header("Combat & Health")]
+        public float maxHealth = 100f;
+        public float currentHealth;
+        public WeaponController currentWeapon;
+
+        [Header("Input Setup")]
+        [SerializeField] private PlayerInput playerInput;
+
+        [Header("Audio Setup")]
+        public AudioClip hurtSound;
+
+        Rigidbody body;
+        CapsuleCollider capsule;
+        AudioSource playerAudioSource;
+        readonly RaycastHit[] groundHits = new RaycastHit[16];
+        readonly Collider[] standingHits = new Collider[32];
+        Vector2 moveInput, lookInput;
+        bool sprintHeld, crouchHeld, attackHeld, pointerLook, isDead, jumpConsumed, sprintExhausted;
+        float pitch, yaw, jumpRequestedUntil = -1, lastGroundedTime = float.NegativeInfinity;
+        float standingHeight, dodgeStartedAt, dodgeEndsAt, nextDodgeAt, dodgeRequestedUntil = -1, lastStaminaUse = float.NegativeInfinity;
+        Vector3 standingCenter, standingCameraPosition, dodgeDirection;
+        public Vector2 MoveInput => moveInput;
+        public bool IsGrounded { get; private set; }
+        public bool SprintHeld => sprintHeld;
+        public bool IsDead => isDead;
+        public DamageTeam Team => DamageTeam.Player;
+        public bool IsCrouching { get; private set; }
+        public bool IsDodging { get; private set; }
+        public bool IsSprinting { get; private set; }
+        public float CurrentStamina { get; private set; }
+        public float DodgeCooldownRemaining => Mathf.Max(0, nextDodgeAt - Time.time);
+        public Vector3 AimPoint => transform.TransformPoint(capsule.center + Vector3.up * capsule.height * .25f);
+        bool CanControl => !isDead && GameManager.Instance != null && !GameManager.Instance.IsGameOver()
+            && (RogueliteGame.Instance == null || !RogueliteGame.Instance.OverlayOpen && !RogueliteGame.Instance.CinematicActive);
+
+        void Awake()
+        {
+            body = GetComponent<Rigidbody>();
+            capsule = GetComponent<CapsuleCollider>();
+            playerInput = GetComponent<PlayerInput>();
+            currentHealth = maxHealth;
+            CurrentStamina = maxStamina;
+            standingHeight = capsule.height; standingCenter = capsule.center;
+            if (playerCamera != null) standingCameraPosition = playerCamera.localPosition;
+            yaw = transform.eulerAngles.y;
+            if (playerCamera != null) pitch = Mathf.DeltaAngle(0, playerCamera.localEulerAngles.x);
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
+        }
+
+        void Start()
+        {
+            playerAudioSource = GetComponent<AudioSource>();
+            if (playerAudioSource == null) playerAudioSource = gameObject.AddComponent<AudioSource>();
+            playerAudioSource.playOnAwake = false;
+            playerAudioSource.spatialBlend = 0;
+            if (GameManager.Instance != null) GameManager.Instance.UpdateHealthUI(currentHealth, maxHealth);
+        }
+
+        // PlayerInput에서 받은 입력값을 저장
+        public void OnMove(InputValue value) { moveInput = Vector2.ClampMagnitude(value.Get<Vector2>(), 1); }
+        public void OnSprint(InputValue value) { sprintHeld = value.isPressed; }
+        public void OnCrouch(InputValue value) { crouchHeld = value.isPressed; }
+        public void OnDodge(InputValue value) { if (value.isPressed && CanControl) dodgeRequestedUntil = Time.time + .12f; }
+        public void OnAttack(InputValue value) { attackHeld = value.isPressed; }
+        public void OnJump(InputValue value)
+        {
+            // 착지 직전에 누른 점프도 잠깐 기억
+            if (value.isPressed && CanControl && !IsDodging && !IsCrouching) jumpRequestedUntil = Time.time + jumpBufferTime;
+        }
+        public void OnLook(InputValue value)
+        {
+            lookInput = value.Get<Vector2>();
+            pointerLook = playerInput.actions.FindAction("Player/Look")?.activeControl?.device is Pointer;
+        }
+
+        void OnDisable()
+        {
+            ClearControls();
+        }
+
+        void Update()
+        {
+            if (!CanControl) { lookInput = Vector2.zero; return; }
+            if (Time.timeSinceLevelLoad > .2f)
+            {
+                // 마우스는 이동량, 패드는 스틱을 기울인 시간으로 회전
+                var delta = lookInput * (pointerLook ? mouseSensitivity : gamepadLookSpeed * Time.deltaTime);
+                yaw += delta.x;
+                pitch = Mathf.Clamp(pitch - delta.y, lowerLookLimit, upperLookLimit);
+            }
+            if (pointerLook) lookInput = Vector2.zero;
+            ApplyCameraRotation();
+            // 누르고 있는 동안 발사 시도. 발사 간격은 무기에서 확인
+            if (attackHeld && !IsDodging)
+            {
+                var weapon = WeaponManager.Instance != null ? WeaponManager.Instance.GetCurrentWeapon() : currentWeapon;
+                if (weapon != null) weapon.Fire();
+            }
+        }
+
+        void LateUpdate()
+        {
+            // 물리 위치 보간 뒤에도 카메라 방향을 맞춤
+            if (CanControl)
+            {
+                UpdateCameraPosture();
+                ApplyCameraRotation();
+            }
+        }
+        void ApplyCameraRotation()
+        {
+            float tilt = IsDodging ? Mathf.Sin(Mathf.Clamp01((Time.time - dodgeStartedAt) / dodgeDuration) * Mathf.PI) * -7 * Vector3.Dot(dodgeDirection, Quaternion.Euler(0, yaw, 0) * Vector3.right) : 0;
+            if (playerCamera != null) playerCamera.rotation = Quaternion.Euler(pitch, yaw, tilt);
+        }
+
+        void UpdateCameraPosture()
+        {
+            if (playerCamera == null) return;
+            Vector3 desired = standingCameraPosition - Vector3.up * (standingHeight - capsule.height);
+            playerCamera.localPosition = Vector3.Lerp(playerCamera.localPosition, desired, 1 - Mathf.Exp(-postureCameraSpeed * Time.deltaTime));
+        }
+
+        // 일정한 물리 주기마다 이동 속도와 점프, 중력을 적용
+        void FixedUpdate()
+        {
+            if (!CanControl) { IsSprinting = false; return; }
+            var velocity = body.linearVelocity;
+            // 경사로를 오를 때의 위쪽 속도는 점프로 취급하지 않음
+            IsGrounded = (velocity.y <= .1f || !jumpConsumed) && ProbeGround();
+            if (IsGrounded) { lastGroundedTime = Time.time; jumpConsumed = false; }
+
+            if (IsDodging && (Time.time >= dodgeEndsAt || !IsGrounded)) IsDodging = false;
+            if (dodgeRequestedUntil >= Time.time)
+            {
+                dodgeRequestedUntil = -1;
+                if (!IsDodging && IsGrounded && Time.time >= nextDodgeAt && CurrentStamina >= dodgeStaminaCost)
+                {
+                    Vector3 inputDirection = moveInput.sqrMagnitude > .01f ? new Vector3(moveInput.x, 0, moveInput.y).normalized : Vector3.forward;
+                    dodgeDirection = Quaternion.Euler(0, yaw, 0) * inputDirection;
+                    IsDodging = true; dodgeStartedAt = Time.time; dodgeEndsAt = Time.time + dodgeDuration;
+                    nextDodgeAt = dodgeEndsAt + dodgeRecovery; jumpRequestedUntil = -1;
+                    SpendStamina(dodgeStaminaCost);
+                }
+            }
+            UpdateColliderPosture();
+
+            if (sprintExhausted && CurrentStamina >= sprintResumeStamina) sprintExhausted = false;
+            IsSprinting = sprintHeld && moveInput.sqrMagnitude > .01f && IsGrounded && !IsCrouching && !IsDodging && !sprintExhausted && CurrentStamina > 0;
+            if (IsSprinting)
+            {
+                SpendStamina(sprintStaminaPerSecond * Time.fixedDeltaTime);
+                if (CurrentStamina <= .001f) { sprintExhausted = true; IsSprinting = false; }
+            }
+            else if (!IsDodging && Time.time - lastStaminaUse >= staminaRecoveryDelay)
+                CurrentStamina = Mathf.Min(maxStamina, CurrentStamina + staminaRecoveryPerSecond * Time.fixedDeltaTime);
+
+            // 바라보는 방향을 기준으로 이동하고 가속·감속 적용
+            var facing = Quaternion.Euler(0, yaw, 0);
+            float speed = IsCrouching ? crouchSpeed : IsSprinting ? sprintSpeed : walkSpeed;
+            var desired = facing * new Vector3(moveInput.x, 0, moveInput.y) * speed;
+            var horizontal = new Vector3(velocity.x, 0, velocity.z);
+            float rate = moveInput.sqrMagnitude > .001f ? acceleration : deceleration;
+            if (!IsGrounded) rate *= airControl;
+            horizontal = Vector3.MoveTowards(horizontal, desired, rate * Time.fixedDeltaTime);
+            if (IsDodging)
+            {
+                float progress = Mathf.Clamp01((Time.time - dodgeStartedAt) / dodgeDuration);
+                float rollSpeed = Mathf.Lerp(dodgeSpeed, dodgeSpeed * .55f, progress);
+                // 충돌체를 유지한 채 이동. 바로 앞 벽을 만나면 회피를 끝냄
+                bool blocked = false;
+                foreach (var hit in body.SweepTestAll(dodgeDirection, rollSpeed * Time.fixedDeltaTime + .06f, QueryTriggerInteraction.Ignore))
+                    if (hit.normal.y < .6f) { blocked = true; break; }
+                if (blocked) { IsDodging = false; horizontal = Vector3.zero; }
+                else horizontal = dodgeDirection * rollSpeed;
+            }
+            velocity.x = horizontal.x;
+            velocity.z = horizontal.z;
+
+            // 땅에서 막 벗어난 직후에도 점프 허용. 공중 연속 점프는 막음
+            if (!IsCrouching && !IsDodging && !jumpConsumed && jumpRequestedUntil >= Time.time && Time.time - lastGroundedTime <= coyoteTime)
+            {
+                velocity.y = Mathf.Sqrt(2 * gravity * jumpHeight);
+                jumpRequestedUntil = -1;
+                lastGroundedTime = float.NegativeInfinity;
+                jumpConsumed = true;
+                IsGrounded = false;
+            }
+            body.linearVelocity = velocity;
+            body.AddForce(Vector3.down * gravity, ForceMode.Acceleration);
+            body.MoveRotation(facing);
+        }
+
+        void SpendStamina(float amount)
+        {
+            CurrentStamina = Mathf.Max(0, CurrentStamina - amount);
+            lastStaminaUse = Time.time;
+            if (CurrentStamina <= .001f) sprintExhausted = true;
+        }
+
+        void UpdateColliderPosture()
+        {
+            bool low = crouchHeld || IsDodging;
+            if (!low && IsCrouching && !CanStand()) low = true;
+            IsCrouching = low;
+            float height = low ? (IsDodging ? dodgeHeight : crouchHeight) : standingHeight;
+            capsule.height = Mathf.Max(capsule.radius * 2 + .02f, height);
+            capsule.center = standingCenter - Vector3.up * (standingHeight - capsule.height) * .5f;
+        }
+
+        bool CanStand()
+        {
+            Vector3 scale = transform.lossyScale;
+            float radius = Mathf.Max(.05f, capsule.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)) - .02f);
+            float half = Mathf.Max(standingHeight * Mathf.Abs(scale.y) / 2 - radius, 0);
+            Vector3 center = transform.TransformPoint(standingCenter) + Vector3.up * .02f;
+            int count = Physics.OverlapCapsuleNonAlloc(center + Vector3.up * half, center - Vector3.up * half, radius, standingHits, groundLayers, QueryTriggerInteraction.Ignore);
+            if (count == standingHits.Length) return false;
+            for (int i = 0; i < count; i++) if (standingHits[i].attachedRigidbody != body && !standingHits[i].transform.IsChildOf(transform)) return false;
+            return true;
+        }
+
+        // 발밑을 구 모양으로 검사하고, 너무 가파른 면은 지면에서 제외
+        bool ProbeGround()
+        {
+            var scale = transform.lossyScale;
+            float radius = capsule.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.z)) * .95f;
+            float halfHeight = Mathf.Max(capsule.height * Mathf.Abs(scale.y) * .5f, radius);
+            var origin = transform.TransformPoint(capsule.center) - Vector3.up * (halfHeight - radius) + Vector3.up * .05f;
+            int count = Physics.SphereCastNonAlloc(origin, radius, Vector3.down, groundHits, groundProbeDistance + .05f, groundLayers, QueryTriggerInteraction.Ignore);
+            float minimumNormalY = Mathf.Cos(maxGroundAngle * Mathf.Deg2Rad);
+            for (int i = 0; i < count; i++)
+                if (groundHits[i].rigidbody != body && groundHits[i].normal.y >= minimumNormalY) return true;
+            return false;
+        }
+
+        // 피격음과 체력 UI 갱신, 체력이 없으면 사망
+        public void TakeDamage(float damageAmount)
+        {
+            if (isDead || (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive)) return;
+            currentHealth = Mathf.Max(0, currentHealth - damageAmount);
+            if (playerAudioSource != null && hurtSound != null) playerAudioSource.PlayOneShot(hurtSound);
+            if (GameManager.Instance != null)
+            {
+                GameManager.Instance.TriggerDamageFlash();
+                GameManager.Instance.UpdateHealthUI(currentHealth, maxHealth);
+            }
+            if (currentHealth <= 0) Die();
+        }
+        // 조작을 멈추고 GameManager에 게임오버 요청
+        void Die()
+        {
+            isDead = true;
+            ClearControls();
+            body.linearVelocity = Vector3.zero;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            if (GameManager.Instance != null) GameManager.Instance.OnPlayerDeath();
+        }
+        // 메뉴를 닫거나 장소를 바꿀 때 이전 입력을 비움
+        public void ClearControls()
+        {
+            moveInput = lookInput = Vector2.zero;
+            attackHeld = sprintHeld = crouchHeld = false;
+            jumpRequestedUntil = dodgeRequestedUntil = -1;
+            IsDodging = IsSprinting = false;
+            if (body != null) { var velocity = body.linearVelocity; velocity.x = velocity.z = 0; body.linearVelocity = velocity; }
+        }
+
+        public void FaceArena(float direction)
+        {
+            yaw = direction; pitch = 0;
+            body.rotation = Quaternion.Euler(0, yaw, 0); transform.rotation = body.rotation;
+            ApplyCameraRotation();
+        }
+
+        public void ResetForExpedition(Vector3 position, float direction)
+        {
+            ClearControls();
+            isDead = false;
+            jumpConsumed = false;
+            lastGroundedTime = float.NegativeInfinity;
+            currentHealth = maxHealth;
+            CurrentStamina = maxStamina; sprintExhausted = false; lastStaminaUse = float.NegativeInfinity;
+            nextDodgeAt = 0; IsCrouching = IsDodging = IsSprinting = false;
+            capsule.height = standingHeight; capsule.center = standingCenter;
+            if (playerCamera != null) playerCamera.localPosition = standingCameraPosition;
+            yaw = direction;
+            pitch = 0;
+            body.linearVelocity = body.angularVelocity = Vector3.zero;
+            body.position = position;
+            body.rotation = Quaternion.Euler(0, yaw, 0);
+            transform.SetPositionAndRotation(position, body.rotation);
+            Physics.SyncTransforms();
+            ApplyCameraRotation();
+            GameManager.Instance.UpdateHealthUI(currentHealth, maxHealth);
+        }
+
+        // 최대 체력을 넘지 않게 회복
+        public void RestoreHealth(float amount)
+        {
+            if (isDead || (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive)) return;
+            currentHealth = Mathf.Min(maxHealth, currentHealth + amount);
+            if (GameManager.Instance != null) GameManager.Instance.UpdateHealthUI(currentHealth, maxHealth);
+        }
+
+        public void RestoreStamina(float amount)
+        {
+            if (isDead || amount <= 0) return;
+            CurrentStamina = Mathf.Min(maxStamina, CurrentStamina + amount);
+            if (CurrentStamina >= sprintResumeStamina) sprintExhausted = false;
+        }
+    }
+}

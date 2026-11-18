@@ -1,0 +1,41 @@
+{
+  "Title": "Sniper",
+  "UploadDate": "2022-12-16T01:38:56.548Z",
+  "ResourceID": "12d63675-0406-4fe5-b108-30ef53c85625",
+  "PublicID": "ZXBI8Hr3I0",
+  "Likes": 0,
+  "CommentCount": 0,
+  "Tris": 1298,
+  "Views": 191,
+  "Downloads": "1.77k",
+  "Creator": {
+    "Username": "Quaternius",
+    "DPURL": "https://static.poly.pizza/dp%2Ff63b655a-051c-4c4b-8dcc-3b346a39ece0.jpg",
+    "Socials": {
+      "Twitter": "quaternius",
+      "Pateron": "quaternius",
+      "Website": "https://quaternius.com/"
+    }
+  },
+  "Category": "Weapons",
+  "Tags": [
+    "Rifle",
+    "Firearm",
+    "Weapon",
+    "Gun"
+  ],
+  "Orbit": {
+    "phi": "1.35624",
+    "radius": "100%",
+    "theta": "0.47242"
+  },
+  "Background": {
+    "one": "#546e7a",
+    "two": "hsl(199deg, 18%, 15%)",
+    "type": "Radial"
+  },
+  "Visibility": "Public",
+  "Type": "FBX",
+  "Licence": "CC0 1.0",
+  "Animated": false
+}

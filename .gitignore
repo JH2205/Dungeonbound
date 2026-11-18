@@ -1,0 +1,42 @@
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/.vs/
+*.csproj
+*.sln
+*.log
+
+# Unity build output and temporary editor files
+/Build/
+/Builds/
+/MemoryCaptures/
+/Recordings/
+/.idea/
+/.vscode/
+*.slnx
+*.suo
+*.user
+*.userprefs
+*.pidb
+*.pdb
+*.mdb
+*.opendb
+*.VC.db
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+# Local progression and validation saves
+progression-v1.json*
+/Validation/
+
+# Local credentials
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key

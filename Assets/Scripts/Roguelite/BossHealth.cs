@@ -1,0 +1,36 @@
+using UnityEngine;
+
+namespace FPSGame
+{
+    public enum DamageTeam { Player, Enemy }
+    public interface IDamageable { DamageTeam Team { get; } void TakeDamage(float amount); }
+
+    // 무기 쪽에서는 일반 적과 보스를 같은 피격 대상으로 취급
+    public static class DamageTargets
+    {
+        public static IDamageable Find(Collider collider)
+        {
+            return collider.GetComponentInParent<IDamageable>();
+        }
+    }
+
+    public class BossHealth : MonoBehaviour, IDamageable
+    {
+        public DamageTeam Team => DamageTeam.Enemy;
+        public float Maximum { get; private set; }
+        public float Current { get; private set; }
+        public bool Dead => Current <= 0;
+        public bool Vulnerable { get; set; }
+        public BossEncounter encounter;
+        int supplyStage;
+        public void Initialize(BossEncounter owner, float hp) { encounter = owner; Maximum = Current = hp; Vulnerable = false; supplyStage = 0; }
+        public void TakeDamage(float amount)
+        {
+            if (!Vulnerable || Dead || amount <= 0 || encounter.State != BossEncounterState.Fighting) return;
+            Current = Mathf.Max(0, Current - amount);
+            while (supplyStage < 2 && Current / Maximum <= (supplyStage == 0 ? .7f : .35f))
+            { encounter.DropSupply(supplyStage); supplyStage++; }
+            // 결산은 LateUpdate에서 수행. 같은 물리 프레임의 플레이어 사망을 먼저 확인
+        }
+    }
+}

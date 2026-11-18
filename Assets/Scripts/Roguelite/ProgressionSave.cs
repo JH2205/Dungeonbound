@@ -1,0 +1,105 @@
+using System;
+using System.IO;
+using UnityEngine;
+
+namespace FPSGame
+{
+    [Serializable]
+    public class ProgressionData
+    {
+        public int version = 1;
+        public int gold = 100;
+        public bool[] ownedWeapons = { true, false, false, false };
+        public int healthLevel, damageLevel, ammoLevel, completedRuns, deaths;
+    }
+
+    // 이번 탐험의 상태와 따로 저장하는 돈, 무기 해금, 영구 강화
+    public static class ProgressionSave
+    {
+        public static string PathOverride { get; set; }
+        public static string FilePath => PathOverride ?? Path.Combine(Application.persistentDataPath, "progression-v1.json");
+
+        public static ProgressionData Load()
+        {
+            // 이름 변경 후 첫 실행에는 가장 최근 버전의 진행부터 확인
+            if (PathOverride == null)
+                ImportLegacyProgress(FilePath, Directory.GetParent(Application.persistentDataPath).FullName);
+            foreach (var path in new[] { FilePath, FilePath + ".bak" })
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    var data = JsonUtility.FromJson<ProgressionData>(File.ReadAllText(path));
+                    if (data == null || data.ownedWeapons == null || data.ownedWeapons.Length != 4) continue;
+                    data.ownedWeapons[0] = true;
+                    data.gold = Mathf.Clamp(data.gold, 0, 10000000);
+                    data.healthLevel = Mathf.Clamp(data.healthLevel, 0, 5);
+                    data.damageLevel = Mathf.Clamp(data.damageLevel, 0, 5);
+                    data.ammoLevel = Mathf.Clamp(data.ammoLevel, 0, 5);
+                    data.completedRuns = Mathf.Max(0, data.completedRuns);
+                    data.deaths = Mathf.Max(0, data.deaths);
+                    return data;
+                }
+                catch (Exception) { /* 손상된 본문 대신 백업을 확인 */ }
+            }
+            return new ProgressionData();
+        }
+
+        static void ImportLegacyProgress(string destination, string legacyRoot)
+        {
+            if (File.Exists(destination) || File.Exists(destination + ".bak")) return;
+            foreach (string product in new[] { "FirstPersonShooter v1.4", "FirstPersonShooter v1.3" })
+            {
+                string legacy = Path.Combine(legacyRoot, product, "progression-v1.json");
+                if (!File.Exists(legacy) && !File.Exists(legacy + ".bak")) continue;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                    if (File.Exists(legacy)) File.Copy(legacy, destination);
+                    if (File.Exists(legacy + ".bak")) File.Copy(legacy + ".bak", destination + ".bak");
+                    return;
+                }
+                catch (Exception error) { Debug.LogWarning("이전 진행 불러오기: " + error.Message); }
+            }
+        }
+
+        public static bool Write(ProgressionData data)
+        {
+            try
+            {
+                string json = JsonUtility.ToJson(data, true);
+                RetryFileOperation(() =>
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
+                    string temporary = FilePath + ".tmp";
+                    File.WriteAllText(temporary, json);
+                    if (File.Exists(FilePath)) File.Replace(temporary, FilePath, FilePath + ".bak");
+                    else File.Move(temporary, FilePath);
+                });
+                return true;
+            }
+            catch (Exception error)
+            {
+                Debug.LogError("진행 저장 실패: " + error.Message);
+                return false;
+            }
+        }
+
+        // 새 게임은 백업도 초기 상태로 교체해 이전 강화가 복구되지 않게 함
+        public static bool Reset(ProgressionData fresh)
+        {
+            if (!Write(fresh)) return false;
+            try { RetryFileOperation(() => File.WriteAllText(FilePath + ".bak", JsonUtility.ToJson(fresh, true))); return true; }
+            catch (Exception error) { Debug.LogError("새 게임 저장 실패: " + error.Message); return false; }
+        }
+        // Windows의 짧은 파일 잠금은 재시도. 계속 실패하면 기존 파일과 백업을 유지
+        static void RetryFileOperation(Action operation)
+        {
+            for (int attempt = 0; ; attempt++)
+            {
+                try { operation(); return; }
+                catch (IOException) when (attempt < 4) { System.Threading.Thread.Sleep(25 * (attempt + 1)); }
+            }
+        }
+    }
+}

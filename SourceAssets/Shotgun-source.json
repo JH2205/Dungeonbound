@@ -1,0 +1,41 @@
+{
+  "Title": "Shotgun",
+  "UploadDate": "2022-12-16T01:38:56.596Z",
+  "ResourceID": "9ebef28d-77d0-4cd0-be7f-5ad8d9a86a0c",
+  "PublicID": "TyWl27dUz6",
+  "Likes": 2,
+  "CommentCount": 0,
+  "Tris": 1264,
+  "Views": 424,
+  "Downloads": "1.8k",
+  "Creator": {
+    "Username": "Quaternius",
+    "DPURL": "https://static.poly.pizza/dp%2Ff63b655a-051c-4c4b-8dcc-3b346a39ece0.jpg",
+    "Socials": {
+      "Twitter": "quaternius",
+      "Pateron": "quaternius",
+      "Website": "https://quaternius.com/"
+    }
+  },
+  "Category": "Weapons",
+  "Tags": [
+    "Weapon",
+    "Gun",
+    "Shotgun",
+    "Firearm"
+  ],
+  "Orbit": {
+    "phi": "1.35624",
+    "radius": "100%",
+    "theta": "0.47242"
+  },
+  "Background": {
+    "one": "#546e7a",
+    "two": "hsl(199deg, 18%, 15%)",
+    "type": "Radial"
+  },
+  "Visibility": "Public",
+  "Type": "FBX",
+  "Licence": "CC0 1.0",
+  "Animated": false
+}
