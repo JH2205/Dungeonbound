@@ -13,7 +13,7 @@ using UnityEngine.Rendering;
 using Object = UnityEngine.Object;
 
 // v1.1의 플레이어와 전투 코드를 가져와 거점과 던전 씬을 구성
-public static class RogueliteBuilder
+public static partial class RogueliteBuilder
 {
     public const string ScenePath = "Assets/Scenes/HubDungeon.unity";
     const string Generated = "Assets/RogueliteGenerated/";
@@ -249,13 +249,19 @@ public static class RogueliteBuilder
     static GameObject Portal(string title, Vector3 position, Transform parent, InteractionKind kind, string prompt)
     {
         var root = new GameObject(title); root.transform.SetParent(parent); root.transform.position = position;
+        var interaction = root.AddComponent<RogueInteractable>(); interaction.kind = kind; interaction.prompt = prompt; interaction.focusOffset = Vector3.up * 1.8f;
+        if (kind == InteractionKind.DungeonEntrance)
+        {
+            BuildEntranceArt(root.transform);
+            return root;
+        }
+
         for (int side = -1; side <= 1; side += 2)
             PlaceFit("pillar_decorated", position + Vector3.right * side * 2.2f, new Vector3(1, 4.2f, 1), 0, root.transform, true);
         Cube("Portal Lintel", position + Vector3.up * 4.1f, new Vector3(5.4f, .6f, 1), stone, root.transform);
         var glow = Cube("Portal Glow", position + new Vector3(0, 2, .6f), new Vector3(3.5f, 3.7f, .1f), teal, root.transform);
         Object.DestroyImmediate(glow.GetComponent<Collider>());
         Sign(title, position + new Vector3(0, 4.8f, -.2f), new Vector2(8, .9f), 4, root.transform);
-        var interaction = root.AddComponent<RogueInteractable>(); interaction.kind = kind; interaction.prompt = prompt; interaction.focusOffset = Vector3.up * 1.8f;
         Lamp(position + new Vector3(0, 3, -.5f), root.transform, new Color(.2f, .85f, .8f));
         return root;
     }
