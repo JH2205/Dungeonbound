@@ -5,17 +5,23 @@ using FPSGame;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 public partial class AdvancedDungeonTestRunner
 {
-    IEnumerator PrepareBoss(BossKind kind, int seed = 101)
+    IEnumerator PrepareBossArena(int seed)
     {
-        Game.ReturnToHub(false); Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); Freeze();
+        Game.ReturnToHub(false); Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
         var graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray(); Kill();
         foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 2).Skip(1)) { yield return Enter(next); Kill(); }
-        Game.generator.Boss.kind = kind;
         yield return new WaitForSecondsRealtime(.2f);
+    }
+
+    IEnumerator PrepareBoss(BossKind kind, int seed = 101)
+    {
+        yield return PrepareBossArena(seed);
+        Game.generator.Boss.kind = kind;
     }
     IEnumerator TestBossEdition()
     {
@@ -45,20 +51,29 @@ public partial class AdvancedDungeonTestRunner
         var pedestal = Object.FindObjectsByType<RogueInteractable>(FindObjectsSortMode.None).Single(i => i.kind == InteractionKind.BossGate);
         Move(pedestal.transform.position - encounter.facing * Vector3.forward * 3.5f + Vector3.up * (-.94f), encounter.facing.eulerAngles.y);
         yield return new WaitForSecondsRealtime(.2f);
+        Check(pedestal.transform == encounter.pedestal && encounter.sealCrest != null && encounter.revealLights.Length == 2,
+            "The entry shrine, guiding approach and stage lighting are present in the generated dungeon");
+        Check(Vector3.Distance(encounter.fightStart.position, encounter.playerStart.position) < 36,
+            "The player and boss start close enough to engage without crossing the full arena");
+        Capture("boss-antechamber");
         float hp = Game.player.currentHealth, stamina = Game.player.CurrentStamina;
         var cam = Game.player.playerCamera.GetComponent<Camera>(); Vector3 local = cam.transform.localPosition; Quaternion rotation = cam.transform.localRotation; float fov = cam.fieldOfView;
         var renderer = Game.weapons.GetCurrentWeapon().GetComponentsInChildren<Renderer>().First(r => r.enabled);
         Keys(Key.E); yield return new WaitForSecondsRealtime(.3f); Keys();
         Check(Game.CinematicActive && Time.timeScale == 1 && !Game.CanShoot && !renderer.enabled, "Cinematic input lock runs independently of pause and hides the first-person gun");
+        Check(Game.Sound.Soundscape == DungeonSoundscape.Boss, "The boss entrance switches to the combat background track");
         Game.player.TakeDamage(100); Keys(Key.W, Key.LeftShift, Key.LeftAlt); Mouse(true); yield return new WaitForSecondsRealtime(.2f); Keys(); Mouse(false);
         Check(Game.player.currentHealth == hp && Mathf.Abs(Game.player.CurrentStamina - stamina) < .01f, "Cinematic blocks incoming damage, running and dodge stamina costs");
         Game.ui.ShowPause(); float elapsed = encounter.IntroElapsed; yield return new WaitForSecondsRealtime(.4f);
         Check(encounter.IntroElapsed == elapsed && Game.CinematicActive, "ESC pause freezes the entrance without releasing its input lock");
         Game.CloseOverlay(); yield return new WaitForSecondsRealtime(.5f);
         Check(encounter.Actor != null && encounter.SpawnCount == 1 && !encounter.Health.Vulnerable, "The boss is instantiated once behind the opaque gate during the cue");
+        Check(encounter.NameReveal == 0, "The boss name stays hidden while the character is concealed by the stage gate");
+        if (encounter.IntroElapsed < 1.27f) Capture("boss-threshold");
         encounter.Health.TakeDamage(100); Check(encounter.Health.Current == encounter.Health.Maximum, "Boss cannot be damaged during entrance");
         yield return new WaitForSecondsRealtime(2.05f);
         Check(Vector3.Distance(encounter.Actor.transform.position, encounter.stageSpawn.position) > 8, "The boss actually walks out of the opened gate during the entrance");
+        Check(encounter.NameReveal > .9f && encounter.revealLights.All(l => l.intensity > 5), "The stage lighting and boss title rise with the reveal");
         Capture("boss-enforcer-intro");
         float limit = Time.realtimeSinceStartup + 6;
         while (Game.CinematicActive && Time.realtimeSinceStartup < limit) yield return null;
@@ -82,7 +97,7 @@ public partial class AdvancedDungeonTestRunner
         Check(encounter.Actor.PhaseTwo && Object.FindObjectsByType<PickupItem>(FindObjectsSortMode.None).Count(p => p.transform.IsChildOf(encounter.transform)) == 2, "Boss enters phase two and each 70/35-percent supply threshold fires once");
         int balance = Game.Progress.gold;
         encounter.Health.TakeDamage(100000); yield return null; yield return null;
-        Check(encounter.State == BossEncounterState.Victory && Game.Progress.gold == balance + 200 && Game.returnPortal.activeSelf && Game.rooms.Last().Cleared, "Boss defeat pays exactly 200 gold and opens the return portal");
+        Check(encounter.State == BossEncounterState.Victory && Game.Progress.gold == balance + 200 && Game.rooms.Last().Cleared, "Boss defeat pays exactly 200 gold as the victory animation starts");
         yield return null; Check(Game.Progress.gold == balance + 200 && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0, "Victory cannot pay twice and clears pooled hazards");
         Game.player.maxHealth = 100;
 
@@ -96,18 +111,32 @@ public partial class AdvancedDungeonTestRunner
             Check(encounter.Actor.AudioReady, kind + " initializes spatial gun audio even though the ordinary weapon controller is disabled");
             Game.player.maxHealth = 10000; Game.player.currentHealth = 10000;
             int peakShots = 0, peakZones = 0; bool danger = false, reposition = false; Vector3 start = encounter.Actor.transform.position;
+            var patterns = new System.Collections.Generic.HashSet<BossPattern>();
             limit = Time.realtimeSinceStartup + 38;
             while (encounter.Actor.AttacksCompleted < 3 && Time.realtimeSinceStartup < limit)
             {
                 peakShots = Mathf.Max(peakShots,encounter.Pool.ActiveShots); peakZones = Mathf.Max(peakZones,encounter.Pool.ActiveZones);
                 danger |= peakShots > 0 || peakZones > 0;
                 reposition |= Vector3.Distance(start, encounter.Actor.transform.position)>1;
+                if (encounter.Actor.CurrentPattern != BossPattern.None) patterns.Add(encounter.Actor.CurrentPattern);
                 if (encounter.Pool.ActiveZones > 0 || encounter.Actor.ActionName.Contains("저격")) CaptureOnce(kind.ToString(), encounter.Actor.AttacksCompleted);
                 yield return null;
             }
-            Check(encounter.Actor.AttacksCompleted >= 3 && danger && reposition, kind + " executes its three telegraphed patterns and physically repositions");
+            Check(encounter.Actor.FirstWarningTime >= .4f && encounter.Actor.FirstWarningTime < 1.45f, kind + " quickly starts a telegraph after a distinct grace period");
+            Check(encounter.Actor.AttacksCompleted >= 3 && danger && reposition && patterns.Count >= 3, kind + " cycles distinct telegraphed attacks while physically repositioning");
             Check(peakShots <= 40 && peakZones <= 3 && encounter.transform.GetComponentsInChildren<LineRenderer>(true).Length <= 5, kind + " keeps attacks within fixed pool and danger-zone limits");
             Capture("boss-" + kind.ToString().ToLowerInvariant() + "-combat");
+            var signature = kind == BossKind.Enforcer ? BossPattern.CrushCombo : kind == BossKind.Marksman ? BossPattern.DoubleSnipe : BossPattern.TwinShockwave;
+            encounter.Health.TakeDamage(encounter.Health.Maximum * .55f);
+            limit = Time.realtimeSinceStartup + 10;
+            while (encounter.Actor.CurrentPattern != signature && Time.realtimeSinceStartup < limit) yield return null;
+            Check(encounter.Actor.CurrentPattern == signature, kind + " performs its unique second-phase attack as soon as the previous attack is over");
+            int completed = encounter.Actor.AttacksCompleted;
+            Vector3 signatureStart = encounter.Actor.transform.position;
+            while (encounter.Actor.AttacksCompleted == completed && Time.realtimeSinceStartup < limit) yield return null;
+            Check(encounter.Actor.AttacksCompleted > completed, kind + " completes its second-phase sequence");
+            if (kind == BossKind.Enforcer)
+                Check(Vector3.Distance(signatureStart, encounter.Actor.transform.position) > 3, "The Enforcer travels along its previewed charge path during the combo");
             Game.player.maxHealth = 100; Game.ReturnToHub(false); yield return null;
             Check(!Game.CinematicActive && encounter.Actor == null && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0, kind + " cleans up actors and hazards on return to hub");
         }
@@ -129,6 +158,19 @@ public partial class AdvancedDungeonTestRunner
         // 실제 충격파 판정: 지상 피격, 같은 공격 재피격 방지, 점프 회피
         var ground = Game.player.transform.position; ground.y = encounter.transform.position.y;
         float before = Game.player.currentHealth; int attack = encounter.Pool.NextAttack();
+        encounter.Pool.Strip(ground, encounter.facing * Vector3.forward, 10, 1.9f, .30f, 22, attack);
+        yield return new WaitForSecondsRealtime(.41f);
+        Check(Game.player.currentHealth == before - 22, "A player inside a marked barrage strip takes damage when the warning ends");
+        var outside = ground + encounter.facing * Vector3.right * 3.1f + Vector3.up * .06f;
+        Move(outside, encounter.facing.eulerAngles.y);
+        yield return new WaitForSecondsRealtime(.18f);
+        before = Game.player.currentHealth;
+        encounter.Pool.Strip(ground, encounter.facing * Vector3.forward, 10, 1.9f, .30f, 22, encounter.Pool.NextAttack());
+        yield return new WaitForSecondsRealtime(.41f);
+        Check(Game.player.currentHealth == before, "Moving sideways outside the marked barrage strip avoids damage");
+        Move(encounter.playerStart.position);
+        yield return new WaitForSecondsRealtime(.18f);
+        before = Game.player.currentHealth; attack = encounter.Pool.NextAttack();
         encounter.Pool.Danger(ground, 3, .4f, 18, attack, true); yield return new WaitForSecondsRealtime(.5f);
         Check(Game.player.currentHealth == before-18, "A grounded player is hit once by a passing shockwave");
         Move(encounter.playerStart.position); yield return new WaitForSecondsRealtime(.15f); Keys(Key.Space); yield return new WaitForSecondsRealtime(.18f); Keys();
@@ -142,6 +184,55 @@ public partial class AdvancedDungeonTestRunner
         Game.ReturnToHub(false); yield return null;
         Check(!Game.CinematicActive && Game.State == ExpeditionState.Hub && encounter.Actor == null && Time.timeScale == 1 && Game.weapons.GetCurrentWeapon().GetComponentsInChildren<Renderer>().Any(r => r.enabled), "Returning to hub during a cinematic restores camera, gun, time and control");
         Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
+        yield return TestBossRotationAtDepthOne();
+    }
+
+    IEnumerator TestBossRotationAtDepthOne()
+    {
+        var randomState = UnityEngine.Random.state;
+        UnityEngine.Random.InitState(2205);
+        try
+        {
+            yield return PrepareBossArena(0);
+            var abandoned = Game.generator.Boss;
+            abandoned.BeginIntro();
+            yield return new WaitForSecondsRealtime(.1f);
+            Game.ReturnToHub(false);
+            Check(Game.Progress.seenBosses == 0 && ProgressionSave.Load().seenBosses == 0,
+                "Leaving the entrance cinematic before combat does not consume a boss in the rotation");
+
+            var bosses = new System.Collections.Generic.List<BossKind>();
+            for (int run = 0; run < 4; run++)
+            {
+                yield return PrepareBossArena(0);
+                var encounter = Game.generator.Boss;
+                Check(Game.Rank == 1 && Game.Progress.completedRuns == 0 && encounter.CanEnter,
+                    "Ordinary expedition " + (run + 1) + " reaches its boss at depth one without needing an earlier victory");
+                encounter.BeginIntro();
+                encounter.CompleteIntro();
+                Check(encounter.State == BossEncounterState.Fighting && encounter.SpawnCount == 1,
+                    "Ordinary expedition " + (run + 1) + " starts its chosen boss without a test override");
+                bosses.Add(encounter.kind);
+                Game.ReturnToHub(false);
+
+                if (run == 0)
+                {
+                    int expected = 1 << (int)bosses[0];
+                    SceneManager.LoadScene("HubDungeon");
+                    yield return new WaitForSecondsRealtime(.85f);
+                    Pair();
+                    Check(Game.Progress.seenBosses == expected && Game.Progress.lastBoss == expected,
+                        "Boss rotation survives scene reload even when the player has not won a run");
+                }
+            }
+            Check(bosses.Take(3).Distinct().Count() == DungeonLayout.BossKindCount,
+                "The first three actual fights at depth one include all three bosses: " + string.Join(", ", bosses.Take(3)));
+            Check(bosses[2] != bosses[3], "A fresh boss rotation begins without repeating the last encounter");
+            Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
+            Check(Game.Progress.seenBosses == 0 && ProgressionSave.Load().lastBoss == 0,
+                "Starting a new game clears the boss encounter history");
+        }
+        finally { UnityEngine.Random.state = randomState; }
     }
     readonly System.Collections.Generic.HashSet<string> bossCaptures = new System.Collections.Generic.HashSet<string>();
     void CaptureOnce(string kind, int pattern) { string key = kind + "-pattern-" + pattern; if (bossCaptures.Add(key)) Capture("boss-" + key); }

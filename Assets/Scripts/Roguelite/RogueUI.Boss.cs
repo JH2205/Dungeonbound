@@ -6,7 +6,7 @@ namespace FPSGame
 {
     public partial class RogueUI
     {
-        RectTransform bossHUD, cinemaRoot;
+        RectTransform bossHUD, cinemaRoot, cinemaSkipFill;
         Image cinemaFade;
         Slider bossHP;
         TextMeshProUGUI bossTitle, bossAction, cinemaName;
@@ -31,6 +31,11 @@ namespace FPSGame
             Box(cinemaRoot, Vector2.zero, new Vector2(1800, 120), new Vector2(.5f,0), Color.black);
             cinemaName = Label(cinemaRoot, "", new Vector2(0, 125), new Vector2(1200, 75), 48, new Vector2(.5f,0), TextAlignmentOptions.Center); cinemaName.color = gold;
             Label(cinemaRoot, "SPACE 길게 눌러 건너뛰기   ·   ESC 일시 정지", new Vector2(0, 34), new Vector2(1000, 35), 18, new Vector2(.5f,0), TextAlignmentOptions.Center);
+            var skipBar = Box(cinemaRoot, new Vector2(0, 24), new Vector2(260, 3), new Vector2(.5f, 0), new Color(.2f, .24f, .29f, .9f));
+            cinemaSkipFill = Box(skipBar, Vector2.zero, Vector2.zero, Vector2.zero, gold);
+            cinemaSkipFill.anchorMin = Vector2.zero;
+            cinemaSkipFill.offsetMin = cinemaSkipFill.offsetMax = Vector2.zero;
+            skipBar.gameObject.SetActive(false);
             var fade = Box(cinemaRoot, Vector2.zero, Vector2.zero, new Vector2(.5f,.5f), Color.clear);
             fade.anchorMin = Vector2.zero; fade.anchorMax = Vector2.one; fade.offsetMin = fade.offsetMax = Vector2.zero; cinemaFade = fade.GetComponent<Image>();
             cinemaRoot.gameObject.SetActive(false);
@@ -43,7 +48,15 @@ namespace FPSGame
             bool intro = Game.CinematicActive && encounter != null;
             if (intro != wasIntro) { foreach (var item in regularHUD) if (item != null) item.SetActive(!intro); wasIntro = intro; }
             cinemaRoot.gameObject.SetActive(intro);
-            if (intro) { cinemaName.text = encounter.BossName; cinemaFade.color = new Color(0,0,0,encounter.Fade); }
+            if (intro)
+            {
+                cinemaName.text = encounter.BossName;
+                cinemaName.alpha = encounter.NameReveal;
+                cinemaFade.color = new Color(0, 0, 0, encounter.Fade);
+                cinemaSkipFill.parent.gameObject.SetActive(encounter.SkipProgress > 0);
+                cinemaSkipFill.anchorMax = new Vector2(encounter.SkipProgress, 1);
+                cinemaSkipFill.offsetMax = Vector2.zero;
+            }
             bool fighting = encounter != null && encounter.State == BossEncounterState.Fighting && Game.IsPlaying;
             bossHUD.gameObject.SetActive(fighting);
             if (fighting && encounter.Health != null)

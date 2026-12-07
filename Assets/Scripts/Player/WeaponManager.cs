@@ -166,6 +166,7 @@ namespace FPSGame
             if (weapons[currentWeaponIndex] != null)
                 weapons[currentWeaponIndex].gameObject.SetActive(true);
 
+            DungeonAudio.Current?.Play(DungeonSound.Equip, .51f);
             UpdateWeaponNameUI();
             UpdateAmmoUI();
 

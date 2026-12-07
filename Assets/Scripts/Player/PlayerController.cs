@@ -65,6 +65,10 @@ namespace FPSGame
         bool sprintHeld, crouchHeld, attackHeld, pointerLook, isDead, jumpConsumed, sprintExhausted;
         float pitch, yaw, jumpRequestedUntil = -1, lastGroundedTime = float.NegativeInfinity;
         float standingHeight, dodgeStartedAt, dodgeEndsAt, nextDodgeAt, dodgeRequestedUntil = -1, lastStaminaUse = float.NegativeInfinity;
+        float lastDodgeMovementAt = float.NegativeInfinity;
+        Vector3 audioStepOrigin;
+        float stepDistance;
+        bool hasStepOrigin, alternateStep;
         Vector3 standingCenter, standingCameraPosition, dodgeDirection;
         public Vector2 MoveInput => moveInput;
         public bool IsGrounded { get; private set; }
@@ -74,6 +78,7 @@ namespace FPSGame
         public bool IsCrouching { get; private set; }
         public bool IsDodging { get; private set; }
         public bool IsSprinting { get; private set; }
+        internal bool IsEnteringQuickly => IsSprinting || IsDodging || Time.time - lastDodgeMovementAt <= .18f;
         public float CurrentStamina { get; private set; }
         public float DodgeCooldownRemaining => Mathf.Max(0, nextDodgeAt - Time.time);
         public Vector3 AimPoint => transform.TransformPoint(capsule.center + Vector3.up * capsule.height * .25f);
@@ -173,11 +178,14 @@ namespace FPSGame
         {
             if (!CanControl) { IsSprinting = false; return; }
             var velocity = body.linearVelocity;
+            float lastGroundContact = lastGroundedTime;
+            bool wasCrouching = IsCrouching;
             // 경사로를 오를 때의 위쪽 속도는 점프로 취급하지 않음
             IsGrounded = (velocity.y <= .1f || !jumpConsumed) && ProbeGround();
             if (IsGrounded) { lastGroundedTime = Time.time; jumpConsumed = false; }
 
-            if (IsDodging && (Time.time >= dodgeEndsAt || !IsGrounded)) IsDodging = false;
+            bool wasDodging = IsDodging;
+            if (IsDodging && (Time.time >= dodgeEndsAt || Time.time - lastGroundedTime > coyoteTime)) IsDodging = false;
             if (dodgeRequestedUntil >= Time.time)
             {
                 dodgeRequestedUntil = -1;
@@ -191,6 +199,8 @@ namespace FPSGame
                 }
             }
             UpdateColliderPosture();
+            if (!wasDodging && !IsDodging && wasCrouching != IsCrouching)
+                DungeonAudio.Current?.Play(DungeonSound.Stance, .34f);
 
             if (sprintExhausted && CurrentStamina >= sprintResumeStamina) sprintExhausted = false;
             IsSprinting = sprintHeld && moveInput.sqrMagnitude > .01f && IsGrounded && !IsCrouching && !IsDodging && !sprintExhausted && CurrentStamina > 0;
@@ -216,11 +226,20 @@ namespace FPSGame
                 float rollSpeed = Mathf.Lerp(dodgeSpeed, dodgeSpeed * .55f, progress);
                 // 충돌체를 유지한 채 이동. 바로 앞 벽을 만나면 회피를 끝냄
                 bool blocked = false;
+                float feet = capsule.bounds.min.y;
                 foreach (var hit in body.SweepTestAll(dodgeDirection, rollSpeed * Time.fixedDeltaTime + .06f, QueryTriggerInteraction.Ignore))
-                    if (hit.normal.y < .6f) { blocked = true; break; }
+                    // 같은 높이의 타일을 지나갈 때 바닥의 옆면은 건너뛴다.
+                    if (hit.normal.y < .6f && hit.collider.bounds.max.y > feet + .045f) { blocked = true; break; }
                 if (blocked) { IsDodging = false; horizontal = Vector3.zero; }
-                else horizontal = dodgeDirection * rollSpeed;
+                else
+                {
+                    if (!wasDodging) DungeonAudio.Current?.Play(DungeonSound.Dodge, .66f);
+                    horizontal = dodgeDirection * rollSpeed;
+                    lastDodgeMovementAt = Time.time;
+                }
             }
+            if (wasDodging && !IsDodging && Time.time - lastDodgeMovementAt <= .18f)
+                RogueliteGame.Instance?.ArmDodgeRound();
             velocity.x = horizontal.x;
             velocity.z = horizontal.z;
 
@@ -232,10 +251,41 @@ namespace FPSGame
                 lastGroundedTime = float.NegativeInfinity;
                 jumpConsumed = true;
                 IsGrounded = false;
+                DungeonAudio.Current?.Play(DungeonSound.Jump, .46f);
             }
+            PlayGroundSounds(lastGroundContact, velocity.y);
             body.linearVelocity = velocity;
             body.AddForce(Vector3.down * gravity, ForceMode.Acceleration);
             body.MoveRotation(facing);
+        }
+
+        void PlayGroundSounds(float lastGroundContact, float verticalSpeed)
+        {
+            var sound = DungeonAudio.Current;
+            if (sound == null) return;
+            Vector3 position = body.position;
+            Vector3 travel = position - audioStepOrigin;
+            travel.y = 0;
+            audioStepOrigin = position;
+            if (IsGrounded && Time.time - lastGroundContact > .14f && verticalSpeed < -1)
+            {
+                hasStepOrigin = true;
+                stepDistance = 0;
+                sound.Play(DungeonSound.Land, Mathf.Lerp(.41f, .76f, Mathf.InverseLerp(1, 14, -verticalSpeed)));
+                return;
+            }
+            if (!IsGrounded || IsDodging || !hasStepOrigin)
+            {
+                stepDistance = 0;
+                hasStepOrigin = IsGrounded;
+                return;
+            }
+            stepDistance += travel.magnitude;
+            float stride = IsSprinting ? 1.92f : IsCrouching ? 1.12f : 1.55f;
+            if (stepDistance < stride) return;
+            stepDistance %= stride;
+            alternateStep = !alternateStep;
+            sound.Play(alternateStep ? DungeonSound.StepStoneA : DungeonSound.StepStoneB, IsSprinting ? .49f : IsCrouching ? .17f : .34f);
         }
 
         void SpendStamina(float amount)
@@ -286,7 +336,8 @@ namespace FPSGame
         {
             if (isDead || (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive)) return;
             currentHealth = Mathf.Max(0, currentHealth - damageAmount);
-            if (playerAudioSource != null && hurtSound != null) playerAudioSource.PlayOneShot(hurtSound);
+            if (DungeonAudio.Current is DungeonAudio sound) sound.Hurt();
+            else if (playerAudioSource != null && hurtSound != null) playerAudioSource.PlayOneShot(hurtSound);
             if (GameManager.Instance != null)
             {
                 GameManager.Instance.TriggerDamageFlash();
@@ -311,6 +362,9 @@ namespace FPSGame
             attackHeld = sprintHeld = crouchHeld = false;
             jumpRequestedUntil = dodgeRequestedUntil = -1;
             IsDodging = IsSprinting = false;
+            lastDodgeMovementAt = float.NegativeInfinity;
+            hasStepOrigin = false;
+            stepDistance = 0;
             if (body != null) { var velocity = body.linearVelocity; velocity.x = velocity.z = 0; body.linearVelocity = velocity; }
         }
 

@@ -32,6 +32,8 @@ namespace FPSGame
     public class DungeonLayout
     {
         public const float CellSize = 60;
+        public const int BossKindCount = 3;
+        public const int AllBossKinds = (1 << BossKindCount) - 1;
         public int seed;
         public DungeonNode[] nodes;
         public int bossKind;
@@ -39,9 +41,10 @@ namespace FPSGame
         public string Signature => string.Join(";", nodes.Select(n => n.cell + ":" + n.template + ":" + string.Join(",", n.neighbors)));
         static readonly Vector2Int[] Directions = { Vector2Int.up, Vector2Int.right, Vector2Int.down, Vector2Int.left };
 
-        public static DungeonLayout Create(int seed)
+        public static DungeonLayout Create(int seed, int bossMask = AllBossKinds)
         {
             var random = new System.Random(seed);
+            int bossKind = ChooseBoss(seed, bossMask);
             for (int attempt = 0; attempt < 600; attempt++)
             {
                 int count = random.Next(7, 10);
@@ -90,9 +93,17 @@ namespace FPSGame
                 var boss = new DungeonNode { index = count, cell = ante.cell + forward, template = RoomTemplate.BossArena, exit = true,
                     neighbors = new[] { count - 1 }, worldOverride = true, worldCenter = anteCenter + (Vector2)forward * distance, forward = forward };
                 ante.neighbors = ante.neighbors.Concat(new[] { count }).ToArray();
-                return new DungeonLayout { seed = seed, nodes = nodes.Concat(new[] { boss }).ToArray(), bossKind = new System.Random(seed ^ 0x4B055EED).Next(3) };
+                return new DungeonLayout { seed = seed, nodes = nodes.Concat(new[] { boss }).ToArray(), bossKind = bossKind };
             }
             throw new InvalidOperationException("연결 조건을 만족하는 던전을 만들지 못했습니다.");
+        }
+
+        static int ChooseBoss(int seed, int mask)
+        {
+            mask &= AllBossKinds;
+            if (mask == 0) mask = AllBossKinds;
+            var candidates = Enumerable.Range(0, BossKindCount).Where(kind => (mask & (1 << kind)) != 0).ToArray();
+            return candidates[new System.Random(seed ^ 0x4B055EED).Next(candidates.Length)];
         }
 
         public static int Manhattan(Vector2Int a, Vector2Int b) => Mathf.Abs(a.x - b.x) + Mathf.Abs(a.y - b.y);

@@ -46,3 +46,9 @@ The original project's gameplay code, audio and settings were carried over from 
 ## v1.4 boss adaptation
 
 The three boss prefabs reuse the above CC0 skeletons, weapons and animation controllers with adjusted scale and colliders. The arena reuses the CC0 dungeon walls, pillars, floors and torches. Camera choreography, danger circles, pooled projectiles and impact flashes are created by game code; no additional external art pack or movie was acquired.
+
+## Dungeonbound audio
+
+- Original synthesized sound effects and three ambient loops live in `Assets/Resources/DungeonAudio`. The project source contains `SourceAssets/generate_dungeon_audio.py` to regenerate the WAV files with Python and NumPy.
+- Enemy arrival, the boss gate, boss defeat and the return portal opening also use sounds synthesized in game code.
+- The four weapon shots use the recordings carried over from FirstPersonShooter_v1.1. No external audio pack was added for this update.

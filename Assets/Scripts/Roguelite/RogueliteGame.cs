@@ -14,6 +14,7 @@ namespace FPSGame
         public PlayerController player;
         public WeaponManager weapons;
         public RogueUI ui;
+        public DungeonAudio Sound { get; private set; }
         public DungeonRoom[] rooms;
         public GameObject enemyPrefab, heavyEnemyPrefab;
         public Transform hubSpawn, dungeonSpawn;
@@ -28,6 +29,7 @@ namespace FPSGame
         public bool Generating { get; private set; }
         public int CurrentSeed { get; private set; }
         public int SeedOverride { get; set; }
+        bool scriptedExpedition;
         public ProgressionData Progress { get; private set; }
         public ExpeditionState State { get; private set; } = ExpeditionState.Hub;
         public bool OverlayOpen { get; private set; }
@@ -44,6 +46,16 @@ namespace FPSGame
         public int RunGold { get; private set; }
         public float TemporaryDamage { get; private set; } = 1;
         public bool TreasureClaimed { get; private set; }
+        public ExpeditionReward ActiveRelic { get; private set; }
+        public ExpeditionReward[] TreasureChoices { get; private set; } = System.Array.Empty<ExpeditionReward>();
+        public bool DodgeRoundReady => IsPlaying && ActiveRelic == ExpeditionReward.DodgeRound && Time.time < dodgeRoundUntil;
+        public float ReloadDurationMultiplier => IsPlaying && ActiveRelic == ExpeditionReward.FastReload ? .70f : 1;
+        public ExpeditionResult? LastExpeditionResult { get; private set; }
+        float dodgeRoundUntil, runStartedAt, bossClearedAt;
+        AudioClip arrivalCue, victoryCue, bossFallCue;
+        internal AudioClip ArrivalCue => arrivalCue != null ? arrivalCue : arrivalCue = ExpeditionAudio.CreateArrivalCue();
+        internal AudioClip VictoryCue => victoryCue != null ? victoryCue : victoryCue = ExpeditionAudio.CreateVictoryCue();
+        internal AudioClip BossFallCue => bossFallCue != null ? bossFallCue : bossFallCue = ExpeditionAudio.CreateBossFallCue();
         public int Rank => 1 + Mathf.Min(Progress.completedRuns, 4);
         public string LastResult { get; private set; } = "장비를 준비하고 유적으로 출발하세요.";
         public static readonly string[] WeaponNames = { "권총", "산탄총", "기관총", "저격총" };
@@ -76,6 +88,7 @@ namespace FPSGame
         {
             Instance = this;
             Progress = ProgressionSave.Load();
+            Sound = gameObject.AddComponent<DungeonAudio>();
         }
 
         IEnumerator Start()
@@ -87,7 +100,13 @@ namespace FPSGame
             ReturnToHub(false);
         }
 
-        void OnDestroy() { if (Instance == this) Instance = null; }
+        void OnDestroy()
+        {
+            if (arrivalCue != null) Destroy(arrivalCue);
+            if (victoryCue != null) Destroy(victoryCue);
+            if (bossFallCue != null) Destroy(bossFallCue);
+            if (Instance == this) Instance = null;
+        }
         public bool OwnsWeapon(int index) => index >= 0 && index < 4 && Progress.ownedWeapons[index];
         public int UpgradeLevel(int index) => index == 0 ? Progress.healthLevel : index == 1 ? Progress.damageLevel : Progress.ammoLevel;
         public int UpgradePrice(int index) => (index == 1 ? 80 : 60) + UpgradeLevel(index) * 40;
@@ -95,12 +114,13 @@ namespace FPSGame
         public bool BuyWeapon(int index)
         {
             if (State != ExpeditionState.Hub || index < 1 || index > 3) return false;
-            if (OwnsWeapon(index)) { weapons.EquipImmediately(index); return true; }
-            if (Progress.gold < WeaponPrices[index]) { ui.Notify("골드가 부족합니다."); return false; }
+            if (OwnsWeapon(index)) { weapons.EquipImmediately(index); Sound.Play(DungeonSound.Equip, .43f); return true; }
+            if (Progress.gold < WeaponPrices[index]) { Sound.Play(DungeonSound.Denied, .53f); ui.Notify("골드가 부족합니다."); return false; }
             Progress.gold -= WeaponPrices[index];
             Progress.ownedWeapons[index] = true;
             Save();
             weapons.EquipImmediately(index);
+            Sound.Play(DungeonSound.Gold, .62f);
             ui.Notify(WeaponNames[index] + " 해금 완료. 다음 탐험에서도 사용할 수 있습니다.");
             return true;
         }
@@ -109,13 +129,14 @@ namespace FPSGame
         {
             if (State != ExpeditionState.Hub || index < 0 || index > 2 || UpgradeLevel(index) >= 5) return false;
             int price = UpgradePrice(index);
-            if (Progress.gold < price) { ui.Notify("골드가 부족합니다."); return false; }
+            if (Progress.gold < price) { Sound.Play(DungeonSound.Denied, .53f); ui.Notify("골드가 부족합니다."); return false; }
             Progress.gold -= price;
             if (index == 0) Progress.healthLevel++;
             else if (index == 1) Progress.damageLevel++;
             else Progress.ammoLevel++;
             Save();
             ApplyStats(true);
+            Sound.Play(DungeonSound.Upgrade, .61f);
             ui.Notify("영구 강화가 적용되었습니다.");
             return true;
         }
@@ -123,6 +144,7 @@ namespace FPSGame
         public void BeginExpedition()
         {
             if (State != ExpeditionState.Hub || baseDamage == null || Generating) return;
+            Sound.Play(DungeonSound.PortalTransit, .68f);
             StartCoroutine(PrepareDungeon());
         }
 
@@ -132,14 +154,15 @@ namespace FPSGame
             ui.ShowLoading();
             yield return null;
             ClearDungeonObjects();
-            int seed = SeedOverride != 0 ? SeedOverride : Random.Range(1, int.MaxValue);
-            if (seed == CurrentSeed && SeedOverride == 0) seed = seed == int.MaxValue ? 1 : seed + 1;
+            scriptedExpedition = SeedOverride != 0;
+            int seed = scriptedExpedition ? SeedOverride : Random.Range(1, int.MaxValue);
+            if (seed == CurrentSeed && !scriptedExpedition) seed = seed == int.MaxValue ? 1 : seed + 1;
             bool built = false;
             try
             {
-                generator.Generate(seed);
+                generator.Generate(seed, scriptedExpedition ? DungeonLayout.AllBossKinds : Progress.BossCandidates);
                 rooms = generator.Rooms; dungeonSpawn = generator.Entry; returnPortal = generator.ReturnPortal;
-                foreach (var room in rooms) room.Populate(this);
+                foreach (var room in rooms) room.PrepareEncounter(this);
                 built = true;
             }
             catch (System.Exception error) { Debug.LogError(error); }
@@ -153,9 +176,14 @@ namespace FPSGame
             ui.SetMap(generator.Layout);
             RunGold = 0;
             TemporaryDamage = 1;
+            ActiveRelic = ExpeditionReward.None;
+            dodgeRoundUntil = 0;
+            TreasureChoices = ExpeditionRewards.Choose(seed, OwnsWeapon(3));
             TreasureClaimed = false;
             ActiveRoomIndex = -1;
             State = ExpeditionState.Dungeon;
+            runStartedAt = Time.time;
+            bossClearedAt = -1;
             returnPortal.SetActive(false);
             ApplyStats(true);
             player.ResetForExpedition(dungeonSpawn.position, dungeonSpawn.eulerAngles.y);
@@ -165,6 +193,18 @@ namespace FPSGame
             Generating = false;
             CloseOverlay();
             ui.Notify("새로운 유적 · 지도의 갈림길에서 다음 방을 선택하세요.");
+        }
+
+        internal void RecordBossEncounter(BossKind kind)
+        {
+            if (scriptedExpedition) return;
+            // 전투를 시작한 보스만 기록. 미리 골라 둔 보스는 중도 귀환해도 남겨 둔다.
+            int bit = 1 << (int)kind;
+            if ((Progress.BossCandidates & bit) == 0) return;
+            if (Progress.seenBosses == DungeonLayout.AllBossKinds) Progress.seenBosses = 0;
+            Progress.seenBosses |= bit;
+            Progress.lastBoss = bit;
+            Save();
         }
 
         public void EnterRoom(int index)
@@ -201,26 +241,56 @@ namespace FPSGame
 
         public void OnRoomCleared(DungeonRoom room)
         {
-            AddGold(room.template == RoomTemplate.BossArena ? 200 : 20 + room.combatNumber * 10);
-            ui.Notify("전투 완료 · 문이 열렸습니다. 방 보상을 획득했습니다.");
-            if (room == rooms[rooms.Length - 1])
+            if (room.template == RoomTemplate.BossArena)
             {
-                returnPortal.SetActive(true);
-                ui.Notify("유적 정리 완료 · 귀환문을 사용해 거점으로 돌아가세요.");
+                bossClearedAt = Time.time;
+                AddGold(200);
+                ui.Notify("보스 격파 · 200골드를 획득했습니다.");
+                return;
             }
+            AddGold(20 + room.combatNumber * 10);
+            Sound.Play(DungeonSound.RoomClear, .53f);
+            ui.Notify("전투 완료 · 문이 열렸습니다. 방 보상을 획득했습니다.");
         }
 
         public bool ClaimTreasure(int choice)
         {
-            if (!IsPlaying || ActiveRoomIndex < 0 || !rooms[ActiveRoomIndex].rewardRoom || TreasureClaimed || choice < 0 || choice > 2) return false;
+            if (!IsPlaying || ActiveRoomIndex < 0 || !rooms[ActiveRoomIndex].rewardRoom || TreasureClaimed
+                || choice < 0 || choice >= TreasureChoices.Length) return false;
+            ExpeditionReward reward = TreasureChoices[choice];
             TreasureClaimed = true;
-            if (choice == 0) AddGold(60);
-            else if (choice == 1) { TemporaryDamage = 1.25f; ApplyStats(false); }
-            else ApplyStats(true);
+            switch (reward)
+            {
+                case ExpeditionReward.Gold: AddGold(60); break;
+                case ExpeditionReward.Supply: ApplyStats(true); break;
+                case ExpeditionReward.Damage:
+                    ActiveRelic = reward;
+                    TemporaryDamage = 1.25f;
+                    ApplyStats(false);
+                    break;
+                default: ActiveRelic = reward; break;
+            }
             CloseOverlay();
-            ui.Notify(choice == 0 ? "60골드 획득 · 영구 보존" : choice == 1 ? "이번 탐험의 공격력 +25%" : "체력과 탄약을 모두 회복했습니다.");
+            Sound.Play(reward == ExpeditionReward.Gold ? DungeonSound.Gold
+                : reward == ExpeditionReward.Supply ? DungeonSound.Supply : DungeonSound.Relic, .68f);
+            ui.Notify(ExpeditionRewards.Title(reward) + " 획득 · " + ExpeditionRewards.Description(reward));
             return true;
         }
+
+        internal void ArmDodgeRound()
+        {
+            if (IsPlaying && ActiveRelic == ExpeditionReward.DodgeRound) dodgeRoundUntil = Time.time + 2.5f;
+        }
+
+        internal float ConsumeShotBonus()
+        {
+            if (!DodgeRoundReady) return 1;
+            dodgeRoundUntil = 0;
+            return 1.45f;
+        }
+
+        internal float WeakPointMultiplier(WeaponController weapon) => IsPlaying && ActiveRelic == ExpeditionReward.SniperWeakPoint
+            && weapons.weapons.Length > 3 && weapon == weapons.weapons[3] ? 1.60f : 1;
 
         public void PlayerDied()
         {
@@ -228,6 +298,7 @@ namespace FPSGame
             Progress.deaths++;
             Save();
             State = ExpeditionState.Dead;
+            Sound.Play(DungeonSound.Defeat, .68f);
             LastResult = "탐험 중 쓰러졌습니다. 획득한 " + RunGold + "골드는 모두 보존되었습니다.";
             SetOverlay(true);
             ui.ShowDeath();
@@ -235,8 +306,11 @@ namespace FPSGame
 
         public void ReturnToHub(bool finished)
         {
+            ExpeditionResult? result = null;
             if (finished && IsPlaying && rooms[rooms.Length - 1].Cleared)
             {
+                result = new ExpeditionResult(Rank, RunGold, Mathf.Max(0, bossClearedAt - runStartedAt), generator.Boss.BossName);
+                LastExpeditionResult = result;
                 Progress.completedRuns++;
                 LastResult = "유적 탐험 완료 · " + RunGold + "골드를 획득했습니다.";
                 Save();
@@ -245,6 +319,8 @@ namespace FPSGame
             State = ExpeditionState.Hub;
             ActiveRoomIndex = -1;
             TemporaryDamage = 1;
+            ActiveRelic = ExpeditionReward.None;
+            dodgeRoundUntil = 0;
             CloseOverlay();
             ClearDungeonObjects();
             foreach (var room in rooms) room.ResetRoom();
@@ -252,7 +328,12 @@ namespace FPSGame
             ApplyStats(true);
             player.ResetForExpedition(hubSpawn.position, hubSpawn.eulerAngles.y);
             SetLighting(true);
-            ui.Notify(LastResult);
+            if (result.HasValue)
+            {
+                Sound.Play(DungeonSound.Result, .67f);
+                ui.ShowExpeditionResult(result.Value);
+            }
+            else ui.Notify(LastResult);
         }
 
         void ApplyStats(bool refill)
@@ -296,6 +377,7 @@ namespace FPSGame
             var fresh = new ProgressionData();
             if (!ProgressionSave.Reset(fresh)) { ui.Notify("진행을 초기화하지 못했습니다."); return false; }
             Progress = fresh;
+            LastExpeditionResult = null;
             State = ExpeditionState.Hub; RunGold = 0; TemporaryDamage = 1; TreasureClaimed = false;
             LastResult = "새 게임 · 100골드와 권총으로 시작합니다.";
             ReturnToHub(false);

@@ -122,26 +122,118 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         float limit = Time.realtimeSinceStartup + 45;
         while (Game.Generating && Time.realtimeSinceStartup < limit) yield return null;
     }
+    IEnumerator WaitForSpawns(DungeonRoom room)
+    {
+        float limit = Time.realtimeSinceStartup + 3;
+        while (room.Spawning && Time.realtimeSinceStartup < limit) yield return null;
+        if (room.Spawning) throw new Exception("Room arrival did not complete: " + room.name);
+    }
+
     IEnumerator Enter(int index)
     {
-        Move(Game.rooms[index].walkPoint.position + Vector3.up * .04f);
-        yield return new WaitForSecondsRealtime(.15f); Game.EnterRoom(index); Freeze();
+        var room = Game.rooms[index];
+        Move(room.walkPoint.position + Vector3.up * .04f);
+        yield return new WaitForSecondsRealtime(.15f);
+        Game.EnterRoom(index);
+        yield return WaitForSpawns(room);
+        Freeze();
     }
-    void CheckEntrySpawns()
+
+    IEnumerator CheckEntrySpawns()
     {
-        foreach (var room in Game.rooms.Where(r => !r.rewardRoom))
-            foreach (int neighbor in room.connections)
+        var templates = new HashSet<RoomTemplate>();
+        foreach (var room in Game.rooms.Where(r => r.tacticalSpawns.Length > 0))
+        {
+            if (!room.Started && room.Residents.Length != 0) throw new Exception("An unvisited room holds actors: " + room.name);
+            var entry = room.entrances[0];
+            Move(entry.position + Vector3.up * .01f, entry.eulerAngles.y);
+            room.Begin(Game);
+            yield return WaitForSpawns(room);
+            Freeze();
+            if (room.AliveCount != room.tacticalSpawns.Count(s => s.minimumRank <= Game.Rank)
+                || room.Residents.Any(e => room.entrances.Any(door => Vector2.Distance(
+                    new Vector2(e.Anchor.x, e.Anchor.z), new Vector2(door.position.x, door.position.z)) < 8.99f)))
+                throw new Exception("Unsafe arrival position at seed " + Game.CurrentSeed + " room " + room.roomIndex);
+
+            if (!templates.Add(room.template)) continue;
+            var enemies = room.Residents;
+            var center = room.transform.position;
+            switch (room.template)
             {
-                var identities = room.Residents.Select(e => e.GetInstanceID()).OrderBy(i => i).ToArray();
-                Vector3 outward = (Game.rooms[neighbor].transform.position - room.transform.position).normalized;
-                float half = Mathf.Abs(outward.x) > .5f ? room.roomSize.x / 2 : room.roomSize.y / 2;
-                Move(room.transform.position + outward * (half - 3) + Vector3.up * .06f, Quaternion.LookRotation(-outward).eulerAngles.y);
-                room.Begin(Game); Freeze();
-                if (room.AliveCount != room.tacticalSpawns.Count(s => s.minimumRank <= Game.Rank) || room.Residents.Any(e => Vector2.Distance(new Vector2(e.transform.position.x, e.transform.position.z), new Vector2(Game.player.transform.position.x, Game.player.transform.position.z)) < 8.9f)
-                    || !identities.SequenceEqual(room.Residents.Select(e => e.GetInstanceID()).OrderBy(i => i)))
-                    throw new Exception("Unsafe or recreated resident at seed " + Game.CurrentSeed + " room " + room.roomIndex + " entry " + neighbor);
+                case RoomTemplate.WideHall:
+                    var skirmishers = enemies.Where(e => e.role == EnemyRole.Skirmisher).ToArray();
+                    Check(skirmishers.Count(e => e.Anchor.x < center.x) == 2 && skirmishers.Count(e => e.Anchor.x > center.x) == 2,
+                        "The wide hall fields two mobile shooters on each side");
+                    break;
+                case RoomTemplate.PillarCourt:
+                    Check(enemies.Count(e => e.role == EnemyRole.Flanker) == 3 && enemies.Count(e => e.role == EnemyRole.Rifleman) == 2,
+                        "The pillar court fields a close-range group backed by two riflemen");
+                    break;
+                case RoomTemplate.FlankCourt:
+                    Check(enemies.Count(e => e.role == EnemyRole.Flanker) == 2 && enemies.Count(e => e.role == EnemyRole.Skirmisher) == 1,
+                        "The split gallery fields two flankers and a mobile shooter");
+                    break;
+                case RoomTemplate.Gallery:
+                    Check(enemies.Count(e => e.role == EnemyRole.Sniper && e.Anchor.y >= 3.3f) == 2
+                        && enemies.Count(e => e.role == EnemyRole.Rifleman && e.Anchor.y < 1f) == 2,
+                        "The two-floor gallery pairs balcony snipers with ground-floor riflemen");
+                    break;
             }
-        Check(true, "Every combat-room entrance keeps the same preplaced enemies with safe spacing at seed " + Game.CurrentSeed);
+        }
+        Check(true, "Every generated battle room uses safe spawn positions away from all its entrances at seed " + Game.CurrentSeed);
+    }
+
+    IEnumerator TestRoomArrival(int index, Key movement)
+    {
+        var room = Game.rooms[index];
+        Vector3 inward = (room.transform.position - Game.rooms[0].transform.position).normalized;
+        var entry = room.entrances.Single(door => Vector3.Dot(door.forward, inward) > .9f);
+        float approachDistance = movement == Key.LeftAlt ? 3.8f : 4.55f;
+        Move(entry.position - entry.forward * approachDistance + Vector3.up * .01f, entry.eulerAngles.y);
+        yield return new WaitForSecondsRealtime(.20f);
+        Check(!room.Started && room.AliveCount == 0 && room.GetComponentsInChildren<EnemyArrivalEffect>().Length == 0,
+            "Waiting immediately outside a room creates no enemies, colliders or spawn effect");
+        Check(!Physics.Raycast(Game.player.playerCamera.position, entry.forward, 3, 1, QueryTriggerInteraction.Ignore),
+            "The cleared route into the next room is physically open before crossing");
+        Keys(Key.W, movement);
+        float limit = Time.realtimeSinceStartup + 3;
+        while (!room.Started && Time.realtimeSinceStartup < limit) yield return null;
+        bool fastEntry = movement == Key.LeftAlt ? Game.player.CurrentStamina < Game.player.maxStamina - 25 : Game.player.IsSprinting;
+        Keys();
+        Check(Game.ActiveRoomIndex == index && room.Spawning && room.Residents.Length == 0 && room.gates.All(gate => gate.activeSelf),
+            "Crossing the doorway triggers arrival and locks the room before any enemy exists");
+        float firstAttackDelay = room.FirstAttackAllowedAt - Time.time;
+        Check(fastEntry && firstAttackDelay > 1.1f,
+            "A real " + (movement == Key.LeftAlt ? "dodge" : "sprint") + " entry leaves the player time before the room's first possible attack"
+            + (!fastEntry || firstAttackDelay <= 1.1f ? $" (stamina {Game.player.CurrentStamina:F1}, delay {firstAttackDelay:F2}s)" : ""));
+        Check(room.GetComponentsInChildren<EnemyArrivalEffect>().Length == room.AliveCount,
+            "Each spawn site shows a rune and energy column before the actor materializes");
+        Check(room.GetComponentsInChildren<EnemyArrivalEffect>().All(effect => effect.TryGetComponent<AudioSource>(out var source)
+            && source.spatialBlend == 1 && source.clip != null), "Arrival sounds come from the exact spawn sites in three-dimensional space");
+        Vector3 blocked = default;
+        if (movement == Key.LeftAlt)
+        {
+            blocked = room.GetComponentsInChildren<EnemyArrivalEffect>()[0].transform.position;
+            Move(blocked + Vector3.up * .08f, entry.eulerAngles.y);
+        }
+        yield return new WaitForSecondsRealtime(.18f);
+        if (movement == Key.LeftShift) Capture("room-enemy-arrival");
+        yield return WaitForSpawns(room);
+        Check(room.Residents.Length > 0 && room.Residents.All(enemy => enemy.ShotsFired == 0),
+            "Spawned actors have their normal aiming window before any shot");
+        if (movement == Key.LeftAlt)
+            Check(room.Residents.All(enemy => Vector2.Distance(new Vector2(enemy.Anchor.x, enemy.Anchor.z), new Vector2(blocked.x, blocked.z)) >= 2.98f),
+                "Standing inside a marked spawn forces a second, safely separated arrival cue");
+        Freeze();
+        Capture("room-after-arrival");
+        var ids = room.Residents.Select(enemy => enemy.GetInstanceID()).ToArray();
+        Game.EnterRoom(index);
+        Check(room.Residents.Select(enemy => enemy.GetInstanceID()).SequenceEqual(ids), "A repeat entry event does not recreate the wave");
+        Kill();
+        yield return new WaitForSecondsRealtime(.5f);
+        Game.EnterRoom(index);
+        Check(room.Cleared && room.AliveCount == 0 && !room.Spawning && room.GetComponentsInChildren<EnemyArrivalEffect>().Length == 0,
+            "A cleared room opens its doors, cleans up the spawn effect and never respawns its enemies");
     }
 
     IEnumerator TestMobility()
@@ -237,58 +329,11 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Move(original, originalYaw); Object.Destroy(floor); yield return null;
     }
 
-    [Serializable]
-    class SimulationProfile
-    {
-        public int seed, totalEnemies, activeEnemiesNearEntry, sleepingEnemiesNearEntry;
-        public float fullSimulationUpdatesPerFrame, regionalSimulationUpdatesPerFrame;
-        public bool sleepingActorsKeepRenderersAndColliders, sleepingActorsRemainStationary, wakeKeepsIdentityAndPosition;
-    }
-
-    IEnumerator TestEnemySimulation()
-    {
-        var player = Game.player; Vector3 original = player.transform.position; float originalYaw = player.transform.eulerAngles.y, normalHealth = player.maxHealth;
-        player.maxHealth = 1000; Move(original, originalYaw);
-        Game.manageEnemySimulation = false;
-        var all = AllEnemies;
-        foreach (var enemy in all) { enemy.SetSimulationActive(true); enemy.enabled = true; }
-        yield return null;
-        int before = all.Sum(e => e.SimulationTicks);
-        for (int i = 0; i < 30; i++) yield return null;
-        float baseline = (all.Sum(e => e.SimulationTicks) - before) / 30f;
-        Game.RefreshEnemySimulation();
-        int active = all.Count(e => e.SimulationActive);
-        Check(active > 0 && active < all.Length, "Regional simulation keeps nearby enemies active and sleeps distant rooms");
-        var distantRoom = Game.rooms.Where(r => r.AliveCount > 0 && !r.Started).OrderByDescending(r => r.DistanceFrom(player.transform.position)).First();
-        var sleeper = distantRoom.Residents.First(); Vector3 sleepingPosition = sleeper.transform.position;
-        int sleepingTicks = sleeper.SimulationTicks, sleepingSightChecks = sleeper.SightChecks;
-        bool dormantComponents = !sleeper.enabled && !sleeper.GetComponent<NavMeshAgent>().enabled && !sleeper.GetComponent<DungeonEnemyVisual>().enabled
-            && !sleeper.enemyWeapon.enabled && sleeper.GetComponentsInChildren<Animator>().All(a => !a.enabled);
-        Check(dormantComponents && sleeper.GetComponent<Collider>().enabled && sleeper.GetComponentsInChildren<Renderer>().Any(r => r.enabled), "Sleeping pauses AI, navigation, animation and weapon updates while retaining the visible hittable enemy");
-        before = all.Sum(e => e.SimulationTicks);
-        for (int i = 0; i < 30; i++) yield return null;
-        float regional = (all.Sum(e => e.SimulationTicks) - before) / 30f;
-        bool stationary = sleeper.SimulationTicks == sleepingTicks && sleeper.SightChecks == sleepingSightChecks && Vector3.Distance(sleeper.transform.position, sleepingPosition) < .01f;
-        Check(stationary, "Sleeping enemies perform no AI ticks, sight queries or patrol movement");
-        Check(regional < baseline * .8f, "Measured enemy Update calls per frame decrease with regional simulation");
-        sleeper.TakeDamage(1);
-        Check(sleeper.SimulationActive && sleeper.enabled && sleeper.GetComponent<NavMeshAgent>().enabled && sleeper.IsAlerted, "Damaging a sleeping enemy wakes it immediately so it can react");
-        var identities = distantRoom.Residents.Select(e => e.GetInstanceID()).ToArray();
-        var positions = distantRoom.Residents.Select(e => e.transform.position).ToArray();
-        var entrance = distantRoom.entrances[0]; Move(entrance.position - entrance.forward * 12, entrance.eulerAngles.y);
-        Game.RefreshEnemySimulation();
-        bool same = identities.SequenceEqual(distantRoom.Residents.Select(e => e.GetInstanceID())) && distantRoom.Residents.Select((e, i) => Vector3.Distance(e.transform.position, positions[i])).All(d => d < .03f);
-        Check(!distantRoom.Started && distantRoom.Residents.All(e => e.SimulationActive) && same, "Approaching from the corridor wakes the existing enemies before entry without spawning or teleporting them");
-        var profile = new SimulationProfile { seed = Game.CurrentSeed, totalEnemies = all.Length, activeEnemiesNearEntry = active,
-            sleepingEnemiesNearEntry = all.Length - active, fullSimulationUpdatesPerFrame = baseline, regionalSimulationUpdatesPerFrame = regional,
-            sleepingActorsKeepRenderersAndColliders = dormantComponents, sleepingActorsRemainStationary = stationary, wakeKeepsIdentityAndPosition = same };
-        File.WriteAllText("Validation/performance-results.json", JsonUtility.ToJson(profile, true));
-        player.maxHealth = normalHealth; Move(original, originalYaw); Freeze();
-    }
     IEnumerator Test()
     {
         yield return new WaitForSecondsRealtime(1); Pair(); yield return new WaitForSecondsRealtime(.2f);
         Check(Game.State == ExpeditionState.Hub && Game.Progress.gold == 100, "Fresh v1.4 starts at the hub with 100 gold");
+        CheckDungeonAudio();
         Game.AddGold(700); Game.BuyWeapon(1); Game.BuyUpgrade(0); Game.BuyUpgrade(1);
         int balance = Game.Progress.gold;
         Game.ui.ShowPause(); Game.ui.ActionButtons[2].onClick.Invoke();
@@ -303,23 +348,20 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Capture("hub-v1.3");
         Game.SeedOverride = 101; Game.BeginExpedition(); yield return WaitGenerated();
         Check(Game.IsPlaying && !Game.Generating, "A complete procedural dungeon is built at the entrance");
+        yield return null;
+        Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon, "Dungeon entry switches to the ruins ambience");
         Check(Game.generator.NavigationVerified, "All room connections and upper spawn positions pass NavMesh path checks");
         Check(Game.rooms.Length >= 8 && Game.rooms.Length <= 10 && Game.rooms.Count(r => r.rewardRoom) == 1, "Dungeon contains 8 to 10 rooms including the antechamber and boss arena");
         Check(Game.rooms.Any(r => r.roomSize.x >= 40) && Game.rooms.Any(r => r.template == RoomTemplate.Gallery), "Wide halls and a two-floor gallery are present");
-        Check(Enemies.Length == 3 && Enemies.All(e => Vector2.Distance(new Vector2(e.transform.position.x, e.transform.position.z), new Vector2(Game.player.transform.position.x, Game.player.transform.position.z)) >= 8.9f), "Depth one starts with three enemies away from the entry position");
-        Freeze(); yield return null;
-        Check(Game.rooms.All(r => r.Populated) && Game.rooms.Where(r => !r.rewardRoom).All(r => r.AliveCount == r.tacticalSpawns.Count(s => s.minimumRank <= Game.Rank)), "All rooms already contain their enemies before the player visits them");
-        var residentsBefore = Game.rooms.ToDictionary(r => r.roomIndex, r => r.Residents.Select(e => e.GetInstanceID()).OrderBy(i => i).ToArray());
-        Check(Enemies.All(e => e.transform.Find("Spawn Notice") == null) && !Object.FindObjectsByType<TMPro.TextMeshProUGUI>(FindObjectsSortMode.None).Any(t => t.text.Contains("전투 준비")), "No spawn countdown, ring or room preparation message is created");
-        Check(Enemies.All(e => e.ShotsFired == 0) && Object.FindObjectsByType<Projectile>(FindObjectsSortMode.None).Length == 0, "Enemies cannot shoot on their creation frame before acquiring and aiming");
+        Check(Game.rooms[0].Spawning && AllEnemies.Length == 0 && Game.rooms.Skip(1).All(r => !r.Started && r.AliveCount == 0),
+            "Generating a dungeon places no enemy actors and only starts the arrival sequence in the starting room");
+        yield return new WaitForSecondsRealtime(.18f);
         Capture("encounter-entry");
-        yield return TestEnemySimulation();
+        yield return WaitForSpawns(Game.rooms[0]);
+        Freeze();
+        Check(Enemies.Length == 3 && Enemies.All(e => Vector2.Distance(new Vector2(e.Anchor.x, e.Anchor.z), new Vector2(Game.dungeonSpawn.position.x, Game.dungeonSpawn.position.z)) >= 8.99f), "Depth one materializes three enemies away from the player spawn");
+        Check(Enemies.All(e => e.ShotsFired == 0) && Object.FindObjectsByType<Projectile>(FindObjectsSortMode.None).Length == 0, "Enemies cannot shoot on their creation frame before acquiring and aiming");
         yield return TestMobility();
-        var futureRoom = Game.rooms.First(r => r.roomIndex != 0 && !r.rewardRoom);
-        var patrol = futureRoom.Residents.First(e => e.role != EnemyRole.Sniper);
-        Vector3 patrolStart = patrol.transform.position; patrol.enabled = true;
-        yield return new WaitForSecondsRealtime(2);
-        Check(!futureRoom.Started && !patrol.IsAlerted && patrol.ShotsFired == 0 && Vector3.Distance(patrolStart, patrol.transform.position) > .5f, "Unvisited enemies patrol instead of spawning or freezing when the player arrives");
         Freeze();
         Check(Game.weapons.weapons.All(w => w.transform.Find("AssetGun") != null), "Existing gun assets remain attached to all four player weapons");
         string firstSignature = Game.generator.Layout.Signature;
@@ -333,12 +375,13 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         balance = Game.Progress.gold; Mouse(true); yield return new WaitForSecondsRealtime(.7f); Mouse(false);
         Check(target.IsDead && Game.Progress.gold > balance, "Actual mouse fire kills an enemy and preserves gold");
         Kill(); Check(Game.rooms[0].Cleared && Game.rooms[0].gates.All(g => !g.activeSelf), "Clearing a generated room opens its connected doors");
+        yield return TestRoomArrival(Game.rooms[0].connections.Single(), Key.LeftShift);
         int gallery = Array.FindIndex(Game.rooms, r => r.template == RoomTemplate.Gallery);
         var graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray();
         foreach (int next in DungeonLayout.Route(graph, 0, gallery).Skip(1)) { yield return Enter(next); if (next != gallery) Kill(); }
         var galleryRoom = Game.rooms[gallery];
         Check(Game.ActiveRoomIndex == gallery, "Generated connections allow progression into the two-floor gallery");
-        Check(residentsBefore[gallery].SequenceEqual(galleryRoom.Residents.Select(e => e.GetInstanceID()).OrderBy(i => i)), "Entering the gallery starts the encounter without creating or replacing enemies");
+        Check(galleryRoom.Started && !galleryRoom.Spawning, "Entering the gallery completes its enemy arrival sequence");
         Check(Enemies.Length == 6, "Depth-one gallery uses six enemies instead of four");
         var snipers = Enemies.Where(e => e.role == EnemyRole.Sniper).ToArray();
         Check(snipers.Length == 2 && snipers.All(e => e.transform.position.y > 3.3f), "Two snipers spawn on the upper balcony");
@@ -437,35 +480,88 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         balance = Game.Progress.gold; Game.player.TakeDamage(10000);
         Check(Game.State == ExpeditionState.Dead && ProgressionSave.Load().gold == balance, "Death preserves earned currency in the generated dungeon");
         Game.ReturnToHub(false); Check(Game.Progress.healthLevel == 1 && Game.Progress.ownedWeapons.All(x => x), "Returning from death preserves upgrades and equipment");
-        Game.SeedOverride = 773; Game.BeginExpedition(); yield return WaitGenerated(); Freeze();
+        Game.SeedOverride = 773; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
         Check(Game.generator.Layout.Signature != firstSignature && Game.generator.NavigationVerified, "A different seed creates a different navigable dungeon");
         File.WriteAllText("Validation/layout-seed-773.json", JsonUtility.ToJson(Game.generator.Layout, true)); Capture("second-map");
         Kill(); graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray();
+        yield return TestRoomArrival(Game.rooms[0].connections.Single(), Key.LeftAlt);
         foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 1).Skip(1).Where(i => Game.rooms[i].template != RoomTemplate.BossArena)) { yield return Enter(next); Kill(); }
         var encounter = Game.generator.Boss; yield return new WaitForSecondsRealtime(.2f); encounter.BeginIntro(); encounter.CompleteIntro();
         Check(encounter.State == BossEncounterState.Fighting, "The antechamber leads into a boss encounter");
         encounter.Health.TakeDamage(10000); yield return null; yield return null;
-        Check(Game.returnPortal.activeSelf, "The exit becomes usable after clearing its encounter through a valid route");
+        var portalVisual = Game.returnPortal.GetComponent<ReturnPortalVisual>();
+        var portal = Game.returnPortal.GetComponent<RogueInteractable>();
+        Check(encounter.State == BossEncounterState.Victory && encounter.Actor.gameObject.activeSelf && !portal.CanUse,
+            "Boss victory stops combat and starts the falling animation before the portal can be used");
+        float portalDeadline = Time.realtimeSinceStartup + 4;
+        while (portalVisual.Opening < .18f && Time.realtimeSinceStartup < portalDeadline) yield return null;
+        Check(Game.returnPortal.activeSelf && portalVisual.Opening > 0 && portalVisual.Opening < 1 && !portal.CanUse,
+            "The return portal lights up gradually and interaction waits for the animation");
+        Move(Game.returnPortal.transform.position - Game.returnPortal.transform.forward * 6 + Vector3.up * .06f, Game.returnPortal.transform.eulerAngles.y);
+        Capture("return-portal-ignition");
+        while (!portal.CanUse && Time.realtimeSinceStartup < portalDeadline) yield return null;
+        Check(portalVisual.IsReady && !encounter.Actor.gameObject.activeSelf, "The boss fall finishes and the exit becomes usable");
+        var portalSurface = Game.returnPortal.transform.Find("Animated Return Portal");
+        Check(portalSurface != null && portalSurface.GetComponent<MeshRenderer>().sharedMaterial == Game.generator.palette.portalSurface
+            && Game.returnPortal.transform.Find("Stone Portal Arch").GetComponent<MeshFilter>().sharedMesh == Game.generator.palette.portalArch,
+            "The return portal uses the same animated surface and stone arch as the hub entrance");
         Move(Game.returnPortal.transform.position - Game.returnPortal.transform.forward * 3 + Vector3.up * .06f, Game.returnPortal.transform.eulerAngles.y); yield return new WaitForSecondsRealtime(.15f);
+        Capture("return-portal-open");
         Keys(Key.E); yield return new WaitForSecondsRealtime(.1f); Keys(); yield return new WaitForSecondsRealtime(.2f);
         Check(Game.State == ExpeditionState.Hub && Game.Progress.completedRuns == 1, "E at the generated exit completes the expedition");
+        Check(Game.Sound.Soundscape == DungeonSoundscape.Hub, "Returning through the portal brings back the hub ambience");
+        var result = Game.LastExpeditionResult;
+        Check(Game.ui.OpenPanel == "result" && result.HasValue && result.Value.Depth == 1 && result.Value.Gold == Game.RunGold
+            && result.Value.Seconds > 0 && result.Value.Boss == encounter.BossName, "Returning to the hub shows the completed run's depth, boss, gold and clear time");
+        Capture("expedition-result");
+        Game.ui.ActionButtons[0].onClick.Invoke();
+        Check(!Game.OverlayOpen && Game.State == ExpeditionState.Hub, "The victory summary closes cleanly back into the hub");
         balance = Game.Progress.gold; SceneManager.LoadScene("HubDungeon"); yield return new WaitForSecondsRealtime(1); Pair();
         Check(Game.Progress.gold == balance && Game.Progress.healthLevel == 1 && Game.Progress.completedRuns == 1, "Reloading restores permanent progress");
         Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke(); SceneManager.LoadScene("HubDungeon"); yield return new WaitForSecondsRealtime(1); Pair();
         Check(Game.Progress.gold == 100 && Game.Progress.healthLevel == 0 && Game.Progress.completedRuns == 0 && !Game.OwnsWeapon(1), "New-game reset remains fresh after reloading");
         foreach (int seed in new[] { 202, 509, 1907, 4096 })
         {
-            Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); Freeze();
+            Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
             Check(Game.IsPlaying && Game.generator.NavigationVerified, "All door approaches and elevated paths remain clear at seed " + seed);
-            CheckEntrySpawns();
+            yield return CheckEntrySpawns();
             Game.ReturnToHub(false);
         }
-        Game.Progress.completedRuns = 4; Game.SeedOverride = 101; Game.BeginExpedition(); yield return WaitGenerated(); Freeze();
+        Game.Progress.completedRuns = 4; Game.SeedOverride = 101; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
         Check(Enemies.Length == 5 && Game.rooms[0].AttackLimit == 3, "Depth five adds two enemies while limiting simultaneous attacks to three");
         Check(Enemies.First(e => e.role == EnemyRole.Rifleman).enemyWeapon.damage > 12, "Higher depth increases enemy damage as well as density");
         Game.ReturnToHub(false); Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
+        yield return TestExpeditionRewards();
         yield return TestBossEdition();
         Check(errors.Count == 0, "No runtime errors in reset, generation, elevation, tactics, bosses and save scenarios");
+    }
+
+    void CheckDungeonAudio()
+    {
+        var sound = Game.Sound;
+        var cues = ((DungeonSound[])Enum.GetValues(typeof(DungeonSound))).Select(sound.Clip).ToArray();
+        Check(cues.All(clip => clip != null && clip.length > .075f) && cues.Distinct().Count() == cues.Length,
+            "Every audio cue has its own imported clip");
+        Check(cues.All(clip =>
+        {
+            var frames = new float[Mathf.Min(clip.samples, 4096) * clip.channels];
+            return clip.GetData(frames, 0) && frames.Any(sample => Mathf.Abs(sample) > .015f);
+        }), "Unity decodes audible samples from every sound and music asset");
+        var entrance = RogueInteractable.All.Single(item => item.kind == InteractionKind.DungeonEntrance);
+        Check(entrance.GetComponentsInChildren<AudioSource>().Any(source =>
+            source.spatialBlend == 1 && source.loop && source.clip == sound.Clip(DungeonSound.PortalHum)),
+            "The hub portal plays a looping positional hum");
+        Check(sound.Soundscape == DungeonSoundscape.Hub && sound.GetComponentsInChildren<AudioSource>().Any(source =>
+            source.loop && source.spatialBlend == 0 && source.clip == sound.Clip(DungeonSound.HubLoop) && source.volume > 0),
+            "The hub uses its own crossfaded background track");
+        var point = Game.player.playerCamera.position + Vector3.forward * 4;
+        var warning = sound.PlayAt(DungeonSound.SnipeWarning, point, .1f, 32, .9f, 62);
+        Check(warning != null && warning.spatialBlend == 1 && warning.transform.position == point
+            && warning.clip == sound.Clip(DungeonSound.SnipeWarning) && warning.pitch == .9f,
+            "A warning uses the spatial voice at the caller's position");
+        Check(sound.PlayAt(DungeonSound.StepBone, point + Vector3.forward * 100, .6f, 16) == null,
+            "Distant footstep sounds are culled before allocating a world voice");
+        warning.Stop();
     }
 
     static void Capture(string name)

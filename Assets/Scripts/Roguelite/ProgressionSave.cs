@@ -11,6 +11,16 @@ namespace FPSGame
         public int gold = 100;
         public bool[] ownedWeapons = { true, false, false, false };
         public int healthLevel, damageLevel, ammoLevel, completedRuns, deaths;
+        public int seenBosses, lastBoss;
+
+        internal int BossCandidates
+        {
+            get
+            {
+                int remaining = DungeonLayout.AllBossKinds & ~seenBosses;
+                return remaining != 0 ? remaining : DungeonLayout.AllBossKinds & ~lastBoss;
+            }
+        }
     }
 
     // 이번 탐험의 상태와 따로 저장하는 돈, 무기 해금, 영구 강화
@@ -38,6 +48,9 @@ namespace FPSGame
                     data.ammoLevel = Mathf.Clamp(data.ammoLevel, 0, 5);
                     data.completedRuns = Mathf.Max(0, data.completedRuns);
                     data.deaths = Mathf.Max(0, data.deaths);
+                    data.seenBosses &= DungeonLayout.AllBossKinds;
+                    data.lastBoss &= DungeonLayout.AllBossKinds;
+                    if ((data.lastBoss & (data.lastBoss - 1)) != 0) data.lastBoss = 0;
                     return data;
                 }
                 catch (Exception) { /* 손상된 본문 대신 백업을 확인 */ }

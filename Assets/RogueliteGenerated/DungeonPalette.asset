@@ -34,6 +34,10 @@ MonoBehaviour:
   iron: {fileID: 2100000, guid: 62623742c1f7cd948a920fc74d053311, type: 2}
   seal: {fileID: 2100000, guid: 91e55bb080da6d548b1d39f2ceb67670, type: 2}
   portal: {fileID: 2100000, guid: 5b2ec76f62049184599b4cbf7e95cc4e, type: 2}
+  portalArch: {fileID: 4300000, guid: 1acd7b35ecc31a04cbdd4bdd0f01eee4, type: 2}
+  portalSurface: {fileID: 2100000, guid: 9402c0b7a8767bb40970d0f4bb05836e, type: 2}
+  portalTrim: {fileID: 2100000, guid: 7a2de0d3600e1ba49b6638db211e678f, type: 2}
+  enemyArrival: {fileID: 2100000, guid: ab0ec93b1e4c4c069558c03bb3cf3613, type: 2}
   font: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   torchPlateRatio: {x: 0.000016887983, y: 0.36135834, z: -0.49999666}
   torchHeadRatio: {x: 0.004630666, y: 0.8601023, z: 0.015761642}

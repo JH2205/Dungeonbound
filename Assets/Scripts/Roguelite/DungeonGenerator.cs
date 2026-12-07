@@ -22,10 +22,10 @@ namespace FPSGame
         public bool NavigationVerified { get; private set; }
         public GameObject PrefabFor(EnemyRole role) => role == EnemyRole.Sniper ? palette.sniper : role == EnemyRole.Skirmisher ? palette.skirmisher : role == EnemyRole.Flanker ? palette.flanker : palette.rifleman;
 
-        public void Generate(int seed)
+        public void Generate(int seed, int bossMask = DungeonLayout.AllBossKinds)
         {
             Clear();
-            Layout = DungeonLayout.Create(seed);
+            Layout = DungeonLayout.Create(seed, bossMask);
             NavigationVerified = false;
             World = new GameObject("Generated Dungeon " + seed);
             BossGeometry = new GameObject("Boss Navigation Geometry"); BossGeometry.transform.SetParent(World.transform);
@@ -43,7 +43,7 @@ namespace FPSGame
             Entry = Marker("Dungeon Entry", Center(first) - forward * (half - 5) + Vector3.up * .06f, World.transform);
             Entry.rotation = Quaternion.LookRotation(forward);
             ReturnPortal = BuildReturnPortal(Rooms[Rooms.Length - 1]);
-            Boss.returnPortal = ReturnPortal; ReturnPortal.transform.position = Boss.Local(new Vector3(0, 0, 32)); ReturnPortal.transform.rotation = Boss.facing;
+            Boss.returnPortal = ReturnPortal;
             Physics.SyncTransforms();
             Surface.BuildNavMesh();
             BuildBossNavigation();
@@ -179,7 +179,7 @@ namespace FPSGame
                 spawn(EnemyRole.Flanker, new Vector3(-9, .05f, 5), groundPositions);
                 spawn(EnemyRole.Skirmisher, new Vector3(9, .05f, 3), groundPositions);
                 spawn(EnemyRole.Rifleman, new Vector3(-7, .05f, -6), groundPositions);
-                spawn(EnemyRole.Skirmisher, new Vector3(7, .05f, -6), groundPositions);
+                spawn(EnemyRole.Rifleman, new Vector3(7, .05f, -6), groundPositions);
             }
             else if (node.template == RoomTemplate.Entry)
             {
@@ -188,37 +188,42 @@ namespace FPSGame
                 spawn(EnemyRole.Skirmisher, new Vector3(7, .05f, 5), GroundPoints(size));
                 spawn(EnemyRole.Rifleman, new Vector3(0, .05f, 8), GroundPoints(size));
             }
+            else if (node.template == RoomTemplate.WideHall)
+            {
+                foreach (int side in new[] { -1, 1 })
+                {
+                    Cover(c + new Vector3(side * 8, 0, -4), parent);
+                    Cover(c + new Vector3(side * 11, 0, 5), parent);
+                    var lane = new[] { new Vector3(side * 14, .05f, -8), new Vector3(side * 15, .05f, 0), new Vector3(side * 13, .05f, 9) };
+                    spawn(EnemyRole.Skirmisher, lane[0], lane);
+                    spawn(EnemyRole.Skirmisher, lane[2], lane);
+                }
+                spawn(EnemyRole.Rifleman, new Vector3(-5, .05f, 9), GroundPoints(size));
+                spawn(EnemyRole.Flanker, new Vector3(5, .05f, -9), GroundPoints(size));
+            }
+            else if (node.template == RoomTemplate.PillarCourt)
+            {
+                foreach (float x in new[] { -6f, 6f }) foreach (float z in new[] { -5f, 5f })
+                    Prop(palette.column, c + new Vector3(x, 0, z), new Vector3(2, 5, 2), 0, parent, true);
+                var corners = new[] { new Vector3(-9, .05f, -6), new Vector3(9, .05f, -6), new Vector3(-9, .05f, 6), new Vector3(9, .05f, 6) };
+                int side = ((Layout.seed + node.index) & 1) == 0 ? -1 : 1;
+                spawn(EnemyRole.Flanker, new Vector3(side * 9, .05f, -6), corners);
+                spawn(EnemyRole.Flanker, new Vector3(-side * 9, .05f, 6), corners);
+                spawn(EnemyRole.Flanker, new Vector3(0, .05f, 5), corners);
+                spawn(EnemyRole.Rifleman, new Vector3(-side * 9, .05f, -7), corners);
+                spawn(EnemyRole.Rifleman, new Vector3(side * 9, .05f, 8), corners);
+            }
             else
             {
-                if (node.template == RoomTemplate.PillarCourt)
-                    foreach (float x in new[] { -6f, 6f }) foreach (float z in new[] { -5f, 5f })
-                        Prop(palette.column, c + new Vector3(x, 0, z), new Vector3(2, 5, 2), 0, parent, true);
-                else if (node.template == RoomTemplate.FlankCourt)
-                {
-                    Cube("Central Divider", c + new Vector3(0, 1.6f, 0), new Vector3(2, 3.2f, 13), palette.stone, parent);
-                    Cover(c + new Vector3(-7, 0, 3), parent); Cover(c + new Vector3(7, 0, -3), parent);
-                }
-                else
-                    foreach (float x in new[] { -8f, 8f }) foreach (float z in new[] { -3f, 5f }) Cover(c + new Vector3(x, 0, z), parent);
-                spawn(EnemyRole.Rifleman, new Vector3(0, .05f, size.y / 2 - 6), GroundPoints(size));
-                spawn(EnemyRole.Skirmisher, new Vector3(-size.x / 2 + 6, .05f, 7), GroundPoints(size));
-                spawn(EnemyRole.Flanker, new Vector3(size.x / 2 - 6, .05f, 7), GroundPoints(size));
-                if (node.template == RoomTemplate.WideHall || node.exit)
-                {
-                    spawn(EnemyRole.Skirmisher, new Vector3(-10, .05f, -7), GroundPoints(size));
-                    spawn(EnemyRole.Rifleman, new Vector3(10, .05f, -7), GroundPoints(size));
-                    if (node.exit)
-                    {
-                        spawn(EnemyRole.Flanker, new Vector3(-4, .05f, 0), GroundPoints(size));
-                        spawn(EnemyRole.Skirmisher, new Vector3(4, .05f, 0), GroundPoints(size));
-                    }
-                    else spawn(EnemyRole.Rifleman, new Vector3(0, .05f, -9), GroundPoints(size));
-                }
-                else
-                {
-                    spawn(EnemyRole.Rifleman, new Vector3(-8, .05f, -8), GroundPoints(size));
-                    spawn(EnemyRole.Skirmisher, new Vector3(8, .05f, -8), GroundPoints(size));
-                }
+                Cube("Central Divider", c + new Vector3(0, 1.6f, 0), new Vector3(2, 3.2f, 13), palette.stone, parent);
+                Cover(c + new Vector3(-7, 0, 3), parent);
+                Cover(c + new Vector3(7, 0, -3), parent);
+                var approaches = new[] { new Vector3(-12, .05f, -7), new Vector3(-12, .05f, 9), new Vector3(12, .05f, -9), new Vector3(12, .05f, 7) };
+                spawn(EnemyRole.Flanker, approaches[1], approaches);
+                spawn(EnemyRole.Flanker, approaches[2], approaches);
+                spawn(EnemyRole.Rifleman, new Vector3(-5, .05f, -7), approaches);
+                spawn(EnemyRole.Rifleman, new Vector3(5, .05f, 7), approaches);
+                spawn(EnemyRole.Skirmisher, new Vector3(8, .05f, 7), approaches);
             }
             spawn(EnemyRole.Flanker, new Vector3(-3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumRank = 3;
             spawn(EnemyRole.Rifleman, new Vector3(3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumRank = 5;
@@ -288,6 +293,7 @@ namespace FPSGame
                 WallSegment(p, length, corridorHeight, horizontal, root.transform);
                 Torch(center + side * sign * corridorWidth / 2 + Vector3.up * 2.5f, -side * sign, root.transform);
             }
+            if (bossLink) DressBossApproach(from, to, direction, root.transform);
         }
 
         GameObject Gate(Vector3 p, bool horizontal, Transform parent, float width = 6, float height = 4.5f)
@@ -307,11 +313,48 @@ namespace FPSGame
 
         GameObject BuildReturnPortal(DungeonRoom room)
         {
-            Vector3 p = room.template == RoomTemplate.BossArena ? room.transform.TransformPoint(new Vector3(0, 0, 32)) : room.transform.position + new Vector3(0, 0, 8);
-            var root = new GameObject("Return Portal"); root.transform.SetParent(room.transform); root.transform.position = p;
-            Cube("Portal", p + Vector3.up * 1.8f, new Vector3(3, 3.5f, .15f), palette.portal, root.transform, false);
-            var item = root.AddComponent<RogueInteractable>(); item.kind = InteractionKind.Return; item.prompt = "유적을 정리하고 귀환"; item.focusOffset = Vector3.up * 1.5f;
-            Sign("귀환문", p + Vector3.up * 4, root.transform); root.SetActive(false); return root;
+            var root = new GameObject("Return Portal");
+            var frame = root.transform;
+            frame.SetParent(room.transform);
+            frame.SetPositionAndRotation(Boss.Local(new Vector3(0, 0, 32)), Boss.facing);
+
+            var arch = new GameObject("Stone Portal Arch", typeof(MeshFilter), typeof(MeshRenderer));
+            arch.transform.SetParent(frame, false);
+            arch.GetComponent<MeshFilter>().sharedMesh = palette.portalArch;
+            arch.GetComponent<MeshRenderer>().sharedMaterials = new[] { palette.stone, palette.iron, palette.portalTrim };
+
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Prop(palette.column, frame.TransformPoint(new Vector3(side * 2.06f, 0, 0)),
+                    new Vector3(.94f, 2.11f, 1.14f), frame.eulerAngles.y, frame);
+                Detail(frame, "Return Portal Trim", new Vector3(side * 1.79f, 1.16f, -.58f),
+                    new Vector3(.055f, 1.62f, .05f), palette.portalTrim);
+            }
+            Detail(frame, "Portal Threshold", new Vector3(0, .045f, -.3f), new Vector3(4.75f, .09f, 1.75f), palette.stone);
+            Detail(frame, "Inner Threshold", new Vector3(0, .105f, -.12f), new Vector3(3.42f, .10f, 1.12f), palette.iron);
+
+            var surface = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            surface.name = "Animated Return Portal";
+            surface.transform.SetParent(frame, false);
+            surface.transform.localPosition = new Vector3(0, 2.31f, .06f);
+            surface.transform.localScale = new Vector3(5.2f, 4.9f, 1);
+            var collider = surface.GetComponent<Collider>();
+            collider.enabled = false;
+            Destroy(collider);
+            var renderer = surface.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = palette.portalSurface;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            var light = AccentLight(frame, new Vector3(0, 2, -.85f), 12, 0, new Color(.52f, .43f, 1));
+            root.AddComponent<ReturnPortalVisual>().Configure(renderer, light);
+            var item = root.AddComponent<RogueInteractable>();
+            item.kind = InteractionKind.Return;
+            item.prompt = "유적을 정리하고 귀환";
+            item.focusOffset = Vector3.up * 1.7f;
+            Sign("귀환문", frame.TransformPoint(new Vector3(0, 4.95f, -.28f)), frame);
+            frame.GetChild(frame.childCount - 1).rotation = frame.rotation;
+            root.SetActive(false);
+            return root;
         }
 
         void Floor(Vector3 p, float width, float depth, Transform parent)

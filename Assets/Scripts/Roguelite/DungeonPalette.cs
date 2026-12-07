@@ -11,6 +11,8 @@ namespace FPSGame
         public GameObject[] bosses;
         public int bossAgentTypeID = 1981401;
         public Material atlas, stone, iron, seal, portal;
+        public Mesh portalArch;
+        public Material portalSurface, portalTrim, enemyArrival;
         public TMP_FontAsset font;
         public Vector3 torchPlateRatio, torchHeadRatio;
     }

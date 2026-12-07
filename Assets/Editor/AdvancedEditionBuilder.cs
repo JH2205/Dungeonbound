@@ -25,6 +25,10 @@ public static class AdvancedEditionBuilder
         palette.box = Model("box_large"); palette.barrel = Model("barrel_large"); palette.torch = Model("torch_mounted"); palette.chest = Model("chest_gold"); palette.coins = Model("coin_stack_large");
         palette.atlas = AssetDatabase.LoadAssetAtPath<Material>(Generated + "DungeonAtlas.mat"); palette.stone = AssetDatabase.LoadAssetAtPath<Material>(Generated + "DarkStone.mat");
         palette.iron = AssetDatabase.LoadAssetAtPath<Material>(Generated + "Iron.mat"); palette.seal = AssetDatabase.LoadAssetAtPath<Material>(Generated + "GateRed.mat"); palette.portal = AssetDatabase.LoadAssetAtPath<Material>(Generated + "PortalTeal.mat");
+        palette.portalArch = AssetDatabase.LoadAssetAtPath<Mesh>(Generated + "DungeonEntranceArch.asset");
+        palette.portalSurface = AssetDatabase.LoadAssetAtPath<Material>(Generated + "DungeonEntrance.mat");
+        palette.portalTrim = AssetDatabase.LoadAssetAtPath<Material>(Generated + "Gold.mat");
+        palette.enemyArrival = AssetDatabase.LoadAssetAtPath<Material>(Generated + "EnemyArrival.mat");
         palette.font = AssetDatabase.LoadAssetAtPath<TMP_FontAsset>(Generated + "NotoKorean.asset");
         palette.torchPlateRatio = Vector3.Scale(mount.localPlateCenter, new Vector3(1 / .45f, 1 / 1.05f, 1 / .45f));
         palette.torchHeadRatio = Vector3.Scale(mount.localHeadCenter, new Vector3(1 / .45f, 1 / 1.05f, 1 / .45f));

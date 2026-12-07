@@ -1,0 +1,184 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace FPSGame
+{
+    public enum DungeonSound
+    {
+        StepStoneA, StepStoneB, StepBone, StepHeavy, Jump, Land, Dodge, Stance, Equip, Dry, ReloadOut, ReloadIn,
+        Armor, StoneHit, BonesFall, Hurt, Hit, WeakHit, SnipeWarning, BossAim, BossCharge, BossFuse, BossWave, BossBlast, BossLob,
+        BossPhase, BossIntro, Gate, Chest, Supply, Gold, Upgrade, Relic, RoomClear, MenuOpen, MenuClose, Denied, Defeat,
+        Result, PortalTransit, PortalHum, HubLoop, DungeonLoop, BossLoop
+    }
+
+    public enum DungeonSoundscape { Hub, Dungeon, Boss, Silent }
+
+    // UI와 가까운 소리, 공간 효과음, 배경음을 각각 관리한다.
+    public sealed class DungeonAudio : MonoBehaviour
+    {
+        const int WorldVoices = 12;
+        const float MusicVolume = .31f;
+        static readonly string[] names =
+        {
+            "step_stone_a", "step_stone_b", "step_bone", "step_heavy", "jump", "land", "dodge", "stance", "equip", "dry", "reload_out", "reload_in",
+            "armor", "stone_hit", "bones_fall", "hurt", "hit", "weak_hit", "snipe_warning", "boss_aim", "boss_charge", "boss_fuse",
+            "boss_wave", "boss_blast", "boss_lob", "boss_phase", "boss_intro", "gate", "chest", "supply", "gold", "upgrade", "relic",
+            "room_clear", "menu_open", "menu_close", "denied", "defeat", "result", "portal_transit", "portal_hum",
+            "hub_loop", "dungeon_loop", "boss_loop"
+        };
+        readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
+        readonly AudioSource[] world = new AudioSource[WorldVoices];
+        readonly AudioSource[] music = new AudioSource[2];
+        readonly double[] busyUntil = new double[WorldVoices];
+        AudioSource local;
+        RogueliteGame game;
+        AudioSource entranceHum;
+        int musicIndex;
+        float lastNearHurt = float.NegativeInfinity, lastStoneHit = float.NegativeInfinity;
+        public static DungeonAudio Current => RogueliteGame.Instance?.Sound;
+        public DungeonSoundscape Soundscape { get; private set; } = DungeonSoundscape.Silent;
+        public AudioClip Clip(DungeonSound cue) => clips.TryGetValue(names[(int)cue], out var clip) ? clip : null;
+
+        void Awake()
+        {
+            game = GetComponent<RogueliteGame>();
+            foreach (var clip in Resources.LoadAll<AudioClip>("DungeonAudio")) clips.Add(clip.name, clip);
+            local = Source("Player and menu audio", transform, 0, 85);
+            for (int i = 0; i < WorldVoices; i++) world[i] = Source("World audio " + (i + 1), transform, 1, 145);
+            for (int i = 0; i < music.Length; i++)
+            {
+                music[i] = Source("Dungeon music " + (i + 1), transform, 0, 110);
+                music[i].loop = true;
+                music[i].volume = 0;
+            }
+        }
+
+        void Start()
+        {
+            foreach (var item in RogueInteractable.All)
+            {
+                if (item.kind != InteractionKind.DungeonEntrance) continue;
+                entranceHum = StartLoop(item.transform, DungeonSound.PortalHum, .22f, 19);
+                break;
+            }
+        }
+
+        void LateUpdate()
+        {
+            if (entranceHum != null)
+            {
+                bool inHub = game.State == ExpeditionState.Hub;
+                if (inHub && !entranceHum.isPlaying) entranceHum.Play();
+                else if (!inHub && entranceHum.isPlaying) entranceHum.Stop();
+            }
+
+            var encounter = game.generator != null ? game.generator.Boss : null;
+            bool boss = encounter != null && (encounter.State == BossEncounterState.Intro || encounter.State == BossEncounterState.Fighting);
+            DungeonSoundscape next = game.State == ExpeditionState.Hub ? DungeonSoundscape.Hub
+                : game.State == ExpeditionState.Dead || (encounter != null && encounter.State == BossEncounterState.Victory)
+                    ? DungeonSoundscape.Silent : boss ? DungeonSoundscape.Boss : DungeonSoundscape.Dungeon;
+            if (next != Soundscape)
+            {
+                Soundscape = next;
+                if (next != DungeonSoundscape.Silent)
+                {
+                    musicIndex = 1 - musicIndex;
+                    var source = music[musicIndex];
+                    var track = next == DungeonSoundscape.Hub ? DungeonSound.HubLoop
+                        : next == DungeonSoundscape.Dungeon ? DungeonSound.DungeonLoop : DungeonSound.BossLoop;
+                    source.Stop();
+                    source.clip = Clip(track);
+                    source.volume = 0;
+                    if (source.clip != null) source.Play();
+                }
+            }
+            float ducking = game.OverlayOpen ? .36f : game.CinematicActive ? .55f : 1;
+            for (int i = 0; i < music.Length; i++)
+            {
+                var source = music[i];
+                float target = i == musicIndex && next != DungeonSoundscape.Silent ? MusicVolume * ducking : 0;
+                source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .39f);
+                if (target == 0 && source.volume <= 0 && source.isPlaying) source.Stop();
+            }
+        }
+
+        public bool Play(DungeonSound cue, float volume)
+        {
+            AudioClip clip = Clip(cue);
+            if (clip == null) return false;
+            local.PlayOneShot(clip, volume);
+            return true;
+        }
+
+        public AudioSource PlayAt(DungeonSound cue, Vector3 position, float volume, float range = 28, float pitch = 1, int priority = 145)
+        {
+            AudioClip clip = Clip(cue);
+            if (clip == null || (ListenerPosition - position).sqrMagnitude > range * range) return null;
+            double now = AudioSettings.dspTime;
+            int slot = -1;
+            for (int i = 0; i < world.Length; i++)
+            {
+                if (busyUntil[i] <= now) { slot = i; break; }
+                if (world[i].priority > priority && (slot < 0 || world[i].priority > world[slot].priority
+                    || world[i].priority == world[slot].priority && busyUntil[i] < busyUntil[slot])) slot = i;
+            }
+            if (slot < 0) return null;
+            var source = world[slot];
+            source.Stop();
+            source.clip = clip;
+            source.transform.position = position;
+            source.maxDistance = range;
+            source.volume = volume;
+            source.pitch = pitch;
+            source.priority = priority;
+            busyUntil[slot] = now + clip.length / pitch;
+            source.Play();
+            return source;
+        }
+
+        Vector3 ListenerPosition => game.player.playerCamera.position;
+
+        public AudioSource StartLoop(Transform parent, DungeonSound cue, float volume, float range)
+        {
+            AudioClip clip = Clip(cue);
+            if (clip == null) return null;
+            var source = Source("Portal ambience", parent, 1, 160);
+            source.transform.localPosition = Vector3.up * 2;
+            source.maxDistance = range;
+            source.clip = clip;
+            source.volume = volume;
+            source.loop = true;
+            source.Play();
+            return source;
+        }
+
+        public void Impact(DamageTeam? team, Vector3 position)
+        {
+            if (team == DamageTeam.Player) return;
+            if (Time.unscaledTime - lastStoneHit < .072f) return;
+            var source = PlayAt(team == DamageTeam.Enemy ? DungeonSound.Armor : DungeonSound.StoneHit, position, .36f, 35, 1, 165);
+            if (source != null) lastStoneHit = Time.unscaledTime;
+        }
+
+        public void Hurt()
+        {
+            if (Time.unscaledTime - lastNearHurt < .18f) return;
+            lastNearHurt = Time.unscaledTime;
+            Play(DungeonSound.Hurt, .57f);
+        }
+
+        static AudioSource Source(string name, Transform parent, float spatialBlend, int priority)
+        {
+            var child = new GameObject(name);
+            child.transform.SetParent(parent, false);
+            var source = child.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = spatialBlend;
+            source.priority = priority;
+            source.dopplerLevel = 0;
+            source.minDistance = 3;
+            source.rolloffMode = AudioRolloffMode.Linear;
+            return source;
+        }
+    }
+}

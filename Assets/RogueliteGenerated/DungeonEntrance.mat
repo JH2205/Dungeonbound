@@ -24,7 +24,8 @@ Material:
     serializedVersion: 3
     m_TexEnvs: []
     m_Ints: []
-    m_Floats: []
+    m_Floats:
+    - _OpenAmount: 1
     m_Colors:
     - _Opening: {r: 1.65, g: 2.08, b: 0.15, a: 0}
     - _PlaneSize: {r: 5.2, g: 4.9, b: -0.14, a: 0}

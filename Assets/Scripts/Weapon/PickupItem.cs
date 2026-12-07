@@ -79,6 +79,7 @@ namespace FPSGame
                 {
                     collected = true;
                     player.RestoreStamina(staminaValue);
+                    DungeonAudio.Current?.Play(DungeonSound.Supply, .61f);
                     PlayPickupEffect();
                     Destroy(gameObject);
                 }

@@ -50,6 +50,7 @@ namespace FPSGame
         public float hitVolume = 0.6f;
 
         private float nextTimeToFire = 0f;
+        private float nextDryClick;
         private Vector3 originalWeaponPosition;
         private bool isReloading = false;
         private bool poseCached;
@@ -83,6 +84,12 @@ namespace FPSGame
                 audioSource.spatialBlend = isPlayerWeapon ? 0f : 1f;
                 audioSource.minDistance = 2f;
                 audioSource.maxDistance = 40f;
+                if (!isPlayerWeapon && RogueliteGame.Instance != null)
+                {
+                    audioSource.dopplerLevel = 0;
+                    audioSource.rolloffMode = AudioRolloffMode.Linear;
+                    audioSource.maxDistance = GetComponentInParent<EnemyAI>()?.role == EnemyRole.Sniper ? 68 : 49;
+                }
             }
         }
 
@@ -117,6 +124,11 @@ namespace FPSGame
 
                 if (currentClip <= 0)
                 {
+                    if (currentReserve == 0 && Time.time >= nextDryClick)
+                    {
+                        nextDryClick = Time.time + .43f;
+                        DungeonAudio.Current?.Play(DungeonSound.Dry, .55f);
+                    }
                     Reload();
                     return false;
                 }
@@ -141,7 +153,8 @@ namespace FPSGame
 
             if (audioSource != null && shotSound != null)
             {
-                audioSource.PlayOneShot(shotSound, shotVolume);
+                float mix = DungeonAudio.Current == null ? 1 : isPlayerWeapon ? .65f : .72f;
+                audioSource.PlayOneShot(shotSound, shotVolume * mix);
             }
 
             // 플레이어는 카메라 방향, 적은 무기가 향한 방향으로 발사
@@ -159,17 +172,20 @@ namespace FPSGame
                 rayDirection = muzzlePoint != null ? muzzlePoint.forward : transform.forward;
             }
 
-            if (isPlayerWeapon && RogueliteGame.Instance != null) RogueliteGame.Instance.ReportPlayerShot(rayOrigin);
+            var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
+            if (expedition != null) expedition.ReportPlayerShot(rayOrigin);
+            float shotDamage = damage * (expedition != null ? expedition.ConsumeShotBonus() : 1);
+            float weakPointMultiplier = expedition != null ? expedition.WeakPointMultiplier(this) : 1;
 
             bool hitAnyEnemy = false;
-            Vector3 lastHitPoint = Vector3.zero;
+            bool hitWeakPoint = false;
 
             if (useProjectiles)
             {
                 for (int i = 0; i < pelletsCount; i++)
                 {
                     Vector3 spreadDir = GetDirectionWithSpread(rayDirection);
-                    LaunchProjectile(rayOrigin, spreadDir);
+                    LaunchProjectile(rayOrigin, spreadDir, shotDamage, weakPointMultiplier);
                 }
             }
             else
@@ -207,15 +223,17 @@ namespace FPSGame
                     if (hitValid)
                     {
                         targetPoint = validHit.point;
+                        var target = DamageTargets.Find(validHit.collider);
+                        DungeonAudio.Current?.Impact(target?.Team, targetPoint);
 
                         if (isPlayerWeapon)
                         {
-                            IDamageable enemy = DamageTargets.Find(validHit.collider);
-                            if (enemy != null && enemy.Team == DamageTeam.Enemy)
+                            if (target != null && target.Team == DamageTeam.Enemy)
                             {
-                                enemy.TakeDamage(damage);
+                                bool weak = weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(validHit.collider, validHit.point);
+                                target.TakeDamage(shotDamage * (weak ? weakPointMultiplier : 1));
                                 hitAnyEnemy = true;
-                                lastHitPoint = validHit.point;
+                                hitWeakPoint |= weak;
                             }
                         }
                         else
@@ -237,13 +255,13 @@ namespace FPSGame
             // 적 명중 시 히트 사운드 + 히트마커 표시
             if (isPlayerWeapon && hitAnyEnemy)
             {
-                if (hitSound != null && audioSource != null)
+                if (DungeonAudio.Current == null && hitSound != null && audioSource != null)
                 {
                     audioSource.PlayOneShot(hitSound, hitVolume);
                 }
                 if (GameManager.Instance != null)
                 {
-                    GameManager.Instance.TriggerHitmarker();
+                    GameManager.Instance.TriggerHitmarker(hitWeakPoint);
                 }
             }
 
@@ -263,8 +281,9 @@ namespace FPSGame
         private IEnumerator ReloadCoroutine()
         {
             isReloading = true;
-            
-            if (audioSource != null && reloadSound != null)
+            var sound = isPlayerWeapon ? DungeonAudio.Current : null;
+            if (sound != null) sound.Play(DungeonSound.ReloadOut, .52f);
+            else if (audioSource != null && reloadSound != null)
             {
                 audioSource.PlayOneShot(reloadSound);
             }
@@ -277,11 +296,19 @@ namespace FPSGame
 
             Vector3 startPos = originalWeaponPosition;
             float elapsed = 0f;
+            var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
+            float duration = reloadTime * (expedition != null ? expedition.ReloadDurationMultiplier : 1);
+            bool inserted = false;
 
-            while (elapsed < reloadTime)
+            while (elapsed < duration)
             {
                 elapsed += Time.deltaTime;
-                float t = elapsed / reloadTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                if (sound != null && !inserted && t >= .72f)
+                {
+                    inserted = true;
+                    sound.Play(DungeonSound.ReloadIn, .65f);
+                }
                 
                 float curve = Mathf.Sin(t * Mathf.PI);
 
@@ -321,6 +348,7 @@ namespace FPSGame
             StopAllCoroutines();
             isReloading = false;
             nextTimeToFire = 0;
+            nextDryClick = 0;
             currentClip = magazineSize;
             currentReserve = maxReserveAmmo;
             if (weaponHolder != null)
@@ -354,7 +382,7 @@ namespace FPSGame
         }
 
         // 투사체 생성
-        private void LaunchProjectile(Vector3 origin, Vector3 direction)
+        private void LaunchProjectile(Vector3 origin, Vector3 direction, float shotDamage, float weakPointMultiplier)
         {
             Vector3 startPoint = muzzlePoint != null ? muzzlePoint.position : origin;
 
@@ -387,7 +415,7 @@ namespace FPSGame
             Transform shooter = isPlayerWeapon
                 ? GetComponentInParent<PlayerController>()?.transform
                 : GetComponentInParent<EnemyAI>()?.transform;
-            proj.Initialize(direction, damage, isPlayerWeapon, hitImpactPrefab, shooter);
+            proj.Initialize(direction, shotDamage, isPlayerWeapon, hitImpactPrefab, shooter, weakPointMultiplier);
         }
 
         private IEnumerator PlayMuzzleFlash()

@@ -12,6 +12,13 @@ namespace FPSGame
         {
             return collider.GetComponentInParent<IDamageable>();
         }
+
+        public static bool IsWeakPoint(Collider collider, Vector3 point)
+        {
+            if (!(collider is CapsuleCollider capsule) || capsule.direction != 1) return false;
+            float localHeight = capsule.transform.InverseTransformPoint(point).y - capsule.center.y;
+            return localHeight >= capsule.height * .20f;
+        }
     }
 
     public class BossHealth : MonoBehaviour, IDamageable

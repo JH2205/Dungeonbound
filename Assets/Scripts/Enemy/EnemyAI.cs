@@ -50,7 +50,7 @@ namespace FPSGame
         Animator[] simulationAnimators;
         DungeonEnemyVisual simulationVisual;
         readonly RaycastHit[] sightHits = new RaycastHit[32];
-        float nextPerceptionAt;
+        float nextPerceptionAt, stepTravel;
 
         void Awake() { agent = GetComponent<NavMeshAgent>(); currentHealth = maxHealth; }
         void OnEnable() { alignedSince = visibleSince = -1; }
@@ -123,6 +123,16 @@ namespace FPSGame
             SimulationTicks++;
             if (isDead || playerTransform == null || GameManager.Instance == null || GameManager.Instance.IsGameOver()) { Stop(); HideLaser(); return; }
             if (encounter != null && !RogueliteGame.Instance.IsPlaying) { Stop(); return; }
+            if (encounter != null && agent.enabled && agent.isOnNavMesh && agent.velocity.sqrMagnitude > .45f)
+            {
+                stepTravel += agent.velocity.magnitude * Time.deltaTime;
+                if (stepTravel >= 1.45f)
+                {
+                    stepTravel %= 1.45f;
+                    DungeonAudio.Current?.PlayAt(DungeonSound.StepBone, transform.position, .35f, 16,
+                        role == EnemyRole.Flanker ? 1.14f : .96f, 172);
+                }
+            }
             if (!alerted)
             {
                 if (Time.time < nextPerceptionAt) { Patrol(); return; }
@@ -218,7 +228,10 @@ namespace FPSGame
             else if (role == EnemyRole.Flanker)
             {
                 CurrentAction = "측면 우회";
-                MoveTo(!visible || distance > 11 ? BestPosition(false) : transform.position + side * 3.5f - away * 1.5f);
+                bool narrow = encounter != null && encounter.template == RoomTemplate.PillarCourt;
+                float preferredRange = narrow ? 8 : 11;
+                MoveTo(!visible || distance > preferredRange ? BestPosition(false, preferredRange)
+                    : transform.position + side * (narrow ? 2.7f : 3.5f) - away * 1.5f);
                 strafeSign *= -1;
             }
             else
@@ -230,7 +243,7 @@ namespace FPSGame
             }
         }
 
-        Vector3 BestPosition(bool upper)
+        Vector3 BestPosition(bool upper, float groundRange = 12)
         {
             if (TacticalPoints.Length == 0) return Anchor;
             Transform best = TacticalPoints[0]; float bestScore = float.NegativeInfinity;
@@ -238,7 +251,7 @@ namespace FPSGame
             {
                 float visibleScore = playerTransform != null && Time.time - lastSeenAt < 1 && HasSight(t.position + Vector3.up * 1.5f) ? 20 : 0;
                 float travel = Vector3.Distance(t.position, transform.position);
-                float score = visibleScore + (travel > 3 ? 7 : -10) - Mathf.Abs(Vector3.Distance(t.position, TacticalTarget) - (upper ? 22 : 12)) * .4f - travel * .15f;
+                float score = visibleScore + (travel > 3 ? 7 : -10) - Mathf.Abs(Vector3.Distance(t.position, TacticalTarget) - (upper ? 22 : groundRange)) * .4f - travel * .15f;
                 if (score > bestScore) { bestScore = score; best = t; }
             }
             return best.position;
@@ -272,6 +285,7 @@ namespace FPSGame
             {
                 if (encounter != null && !encounter.TryBeginAttack(this, 1.3f)) return;
                 chargeStarted = Time.time;
+                DungeonAudio.Current?.PlayAt(DungeonSound.SnipeWarning, muzzle.position, .66f, 70, 1, 62);
             }
             ShowLaser(muzzle);
             if (Time.time - chargeStarted < 1.1f) return;
@@ -343,6 +357,7 @@ namespace FPSGame
         {
             isDead = true;
             HideLaser();
+            DungeonAudio.Current?.PlayAt(DungeonSound.BonesFall, transform.position + Vector3.up * .65f, .56f, 29, 1, 125);
             
             if (agent != null)
             {

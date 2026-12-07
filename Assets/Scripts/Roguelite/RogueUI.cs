@@ -44,7 +44,7 @@ namespace FPSGame
             var rect = root.GetComponent<RectTransform>();
             location = Label(rect, "", new Vector2(34, -24), new Vector2(700, 42), 29, new Vector2(0, 1));
             location.color = gold;
-            objective = Label(rect, "", new Vector2(36, -72), new Vector2(1000, 64), 18, new Vector2(0, 1));
+            objective = Label(rect, "", new Vector2(36, -72), new Vector2(950, 84), 18, new Vector2(0, 1));
             objective.color = muted;
             wallet = Label(rect, "", new Vector2(-34, -25), new Vector2(340, 45), 29, new Vector2(1, 1), TextAlignmentOptions.Right);
             wallet.color = gold;
@@ -138,6 +138,8 @@ namespace FPSGame
                 var room = Game.rooms[Game.ActiveRoomIndex];
                 objective.text = (room.template == RoomTemplate.Antechamber ? "봉인의 전실 · 보급 후 봉인을 보고 E" : room.template == RoomTemplate.BossArena ? "보스 투기장 · " + (room.Cleared ? "귀환문을 이용하세요" : "공격 예고를 보고 대응하세요") : room.rewardRoom ? "보상방 · 상자에서 보상 하나 선택" : room.displayName + "  ·  " + (room.Cleared ? "정리 완료" : "남은 적 " + room.AliveCount))
                     + "\n이번 탐험 +" + Game.RunGold + "골드  ·  사망해도 재화 보존";
+                if (Game.ActiveRelic != ExpeditionReward.None)
+                    objective.text += "\n유물 · " + ExpeditionRewards.Title(Game.ActiveRelic) + (Game.DodgeRoundReady ? "   강화탄 준비" : "");
             }
             mapRoot.gameObject.SetActive(!hub && !Game.Generating && !Game.CinematicActive && mapNodes.Count > 0);
             foreach (var pair in mapNodes)
@@ -151,12 +153,16 @@ namespace FPSGame
         void Show(string mode, string title, string description)
         {
             OpenPanel = mode;
+            panel.sizeDelta = new Vector2(820, mode == "result" ? 336 : 620);
+            closeButton.gameObject.SetActive(mode != "result");
             closeButton.interactable = true;
             panel.parent.gameObject.SetActive(true);
             panelTitle.text = title;
             panelInfo.text = description;
             foreach (var button in ActionButtons) { button.gameObject.SetActive(true); button.interactable = true; }
             Game.SetOverlay(true);
+            if (mode == "shop" || mode == "upgrades" || mode == "pause" || mode == "reset")
+                Game.Sound.Play(DungeonSound.MenuOpen, .39f);
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         }
         public void HidePanel() { OpenPanel = ""; if (panel != null) panel.parent.gameObject.SetActive(false); }
@@ -164,10 +170,24 @@ namespace FPSGame
         public void ShowUpgrades() { Show("upgrades", "유물 작업대", "영구 강화는 사망 후에도 유지됩니다. 각 항목은 최대 5단계입니다."); RefreshPanel(); }
         public void ShowTreasure()
         {
-            Show("treasure", "오래된 보상 상자", "하나를 선택하세요. 임시 공격력 효과는 이번 탐험에만 적용됩니다.");
-            buttonLabels[0].text = "금화 주머니     +60골드\n사망하거나 귀환해도 보존";
-            buttonLabels[1].text = "불안정한 유물     공격력 +25%\n이번 탐험 동안 적용";
-            buttonLabels[2].text = "탐험 보급품     체력·탄약 완전 회복\n남은 전투를 준비";
+            Game.Sound.Play(DungeonSound.Chest, .57f);
+            Show("treasure", "오래된 보상 상자", "세 보상 중 하나를 선택하세요. 유물은 이번 탐험 동안 적용됩니다.");
+            for (int i = 0; i < ActionButtons.Length; i++)
+            {
+                bool available = i < Game.TreasureChoices.Length;
+                ActionButtons[i].gameObject.SetActive(available);
+                if (!available) continue;
+                var reward = Game.TreasureChoices[i];
+                buttonLabels[i].text = ExpeditionRewards.Title(reward) + "\n" + ExpeditionRewards.Description(reward);
+            }
+        }
+        public void ShowExpeditionResult(ExpeditionResult result)
+        {
+            Notify("");
+            Show("result", "유적 탐험 완료", "깊이 " + result.Depth + "   ·   " + result.Boss + " 격파\n획득 골드  +" + result.Gold + "      클리어 시간  " + result.ClearTime);
+            buttonLabels[0].text = "거점에서 계속     ESC";
+            ActionButtons[1].gameObject.SetActive(false);
+            ActionButtons[2].gameObject.SetActive(false);
         }
         public void ShowPause()
         {
@@ -194,6 +214,7 @@ namespace FPSGame
         public void CancelPanel()
         {
             if (Game.Generating) return;
+            if (OpenPanel != "reset" && Game.State != ExpeditionState.Dead) Game.Sound.Play(DungeonSound.MenuClose, .34f);
             if (OpenPanel == "reset") { if (Game.State == ExpeditionState.Dead) ShowDeath(); else ShowPause(); }
             else if (Game.State == ExpeditionState.Dead) Game.ReturnToHub(false);
             else Game.CloseOverlay();
@@ -259,9 +280,10 @@ namespace FPSGame
             if (OpenPanel == "shop") Game.BuyWeapon(index + 1);
             else if (OpenPanel == "upgrades") Game.BuyUpgrade(index);
             else if (OpenPanel == "treasure") Game.ClaimTreasure(index);
+            else if (OpenPanel == "result") CancelPanel();
             else if (OpenPanel == "death") { if (index == 0) Game.ReturnToHub(false); else ShowResetConfirmation(); }
             else if (OpenPanel == "reset") { if (index == 0) Game.ResetProgress(); else CancelPanel(); }
-            else if (OpenPanel == "pause") { if (index == 0) Game.CloseOverlay(); else if (index == 1) Game.ReturnToHub(false); else ShowResetConfirmation(); }
+            else if (OpenPanel == "pause") { if (index == 0) CancelPanel(); else if (index == 1) Game.ReturnToHub(false); else ShowResetConfirmation(); }
         }
         RectTransform Box(Transform parent, Vector2 position, Vector2 size, Vector2 anchor, Color color)
         {

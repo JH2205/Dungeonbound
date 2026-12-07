@@ -4,6 +4,8 @@ Shader "Dungeonbound/Dungeon Entrance"
     {
         [HideInInspector] _Opening("Opening", Vector) = (1.65, 2.08, 0.15, 0)
         [HideInInspector] _PlaneSize("Plane Size", Vector) = (5.2, 4.9, -0.14, 0)
+        [HideInInspector] _GlowTint("Glow Tint", Vector) = (1, 1, 1, 1)
+        [HideInInspector] _OpenAmount("Open Amount", Range(0, 1)) = 1
     }
     SubShader
     {
@@ -22,6 +24,8 @@ Shader "Dungeonbound/Dungeon Entrance"
             CBUFFER_START(UnityPerMaterial)
                 float4 _Opening;
                 float4 _PlaneSize;
+                float4 _GlowTint;
+                float _OpenAmount;
             CBUFFER_END
 
             struct Attributes { float4 positionOS : POSITION; float2 uv : TEXCOORD0; };
@@ -85,7 +89,8 @@ Shader "Dungeonbound/Dungeon Entrance"
                 float floorFade = smoothstep(-0.04, 0.14, p.y);
                 float3 glow = (light * (rim * (0.73 + 0.36 * pulse) + aura * 0.32)
                     + float3(0.42, 0.81, 1.15) * motes * saturate(fill + aura)) * floorFade;
-                return half4(color * fill + glow, saturate(fill + aura * 0.16) * floorFade);
+                float reveal = 1 - smoothstep(_OpenAmount * 2.9 - 0.16, _OpenAmount * 2.9, radius);
+                return half4((color * fill + glow) * _GlowTint.rgb, saturate(fill + aura * 0.16) * floorFade) * reveal;
             }
             ENDHLSL
         }

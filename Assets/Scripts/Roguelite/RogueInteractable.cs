@@ -23,7 +23,8 @@ namespace FPSGame
                 if (kind == InteractionKind.Shop || kind == InteractionKind.Upgrades || kind == InteractionKind.DungeonEntrance)
                     return game.State == ExpeditionState.Hub;
                 if (kind == InteractionKind.Treasure) return game.IsPlaying && game.ActiveRoomIndex >= 0 && game.rooms[game.ActiveRoomIndex].rewardRoom && !game.TreasureClaimed;
-                return game.IsPlaying && game.rooms[game.rooms.Length - 1].Cleared;
+                return game.IsPlaying && game.rooms.Length > 0 && game.rooms[game.rooms.Length - 1].Cleared
+                    && (!TryGetComponent<ReturnPortalVisual>(out var portal) || portal.IsReady);
             }
         }
         void OnEnable() { if (!All.Contains(this)) All.Add(this); }

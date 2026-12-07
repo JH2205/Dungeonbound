@@ -40,6 +40,8 @@ namespace FPSGame
                 Block("Pillar", new Vector3(side * 26, 4, -18), new Vector3(3, 8, 3));
                 Block("Pillar", new Vector3(side * 26, 4, 18), new Vector3(3, 8, 3));
                 foreach (int z in new[] { -8, 8 }) Cover(At(side * 24, 0, z), root.transform);
+                Prop(palette.box, At(side * 10, 0, -8), new Vector3(3.7f, 1.32f, 2.1f), rotation.eulerAngles.y, root.transform, true);
+                Prop(palette.box, At(side * 14, 0, 7), new Vector3(3.7f, 1.50f, 2.1f), rotation.eulerAngles.y, root.transform, true);
                 foreach (int z in new[] { -28, 0, 28 }) Torch(At(side * 39.08f, 3, z), rotation * Vector3.left * side, root.transform);
                 for (int z = -38; z <= 38; z += 4)
                     Prop(palette.wall, At(side * 39.5f, 0, z), new Vector3(4, 7.5f, .8f), rotation.eulerAngles.y + 90, root.transform);
@@ -66,18 +68,15 @@ namespace FPSGame
             Boss = root.AddComponent<BossEncounter>(); room.bossEncounter = Boss;
             Boss.generator = this; Boss.room = room; Boss.kind = (BossKind)Layout.bossKind; Boss.facing = rotation;
             Boss.stageSpawn = Marker("Hidden Boss Spawn", At(0, .05f, 46), root.transform);
-            Boss.fightStart = Marker("Boss Fight Start", At(0, .05f, 28), root.transform);
-            Boss.playerStart = Marker("Player Arena Start", At(0, .06f, -28), root.transform);
-            Boss.innerSeal = Cube("Arena Entry Seal", At(0, 3, -40), new Vector3(8, 6, .6f), palette.seal, root.transform);
-            Boss.innerSeal.transform.rotation = rotation; Boss.innerSeal.SetActive(false);
-            Boss.stageGate = Cube("Opaque Stage Gate", At(0, 3, 40), new Vector3(10, 6, .6f), palette.iron, root.transform);
-            Boss.stageGate.transform.rotation = rotation; Boss.stageGate.SetActive(false);
+            Boss.fightStart = Marker("Boss Fight Start", At(0, .05f, 17), root.transform);
+            Boss.playerStart = Marker("Player Arena Start", At(0, .06f, -17), root.transform);
+            Boss.innerSeal = BuildBossGate("Arena Entry Seal", At(0, 0, -40), rotation, 8, root.transform);
+            Boss.stageGate = BuildBossGate("Opaque Stage Gate", At(0, 0, 40), rotation, 10, root.transform);
+            DressBossGate(At(0, 0, -40), rotation, 8, root.transform, false);
+            Boss.revealLights = DressBossGate(At(0, 0, 40), rotation, 10, root.transform, true);
             // 전실에서 E를 눌렀을 때만 보스가 생성됨
             var ante = Layout.nodes[node.neighbors[0]];
-            var pedestal = Cube("Boss Entry Pedestal", Center(ante) + rotation * new Vector3(0, 1, 5), new Vector3(2, 2, 1), palette.portal, BossGeometry.transform);
-            pedestal.transform.rotation = rotation;
-            var use = pedestal.AddComponent<RogueInteractable>(); use.kind = InteractionKind.BossGate; use.boss = Boss;
-            use.prompt = "봉인을 열고 보스에게 도전"; use.focusOffset = Vector3.up * .4f;
+            BuildBossPedestal(Center(ante) + rotation * new Vector3(0, 0, 4.15f), rotation, BossGeometry.transform);
             Supply(Center(ante) + rotation * new Vector3(-4, .7f, 0), BossGeometry.transform);
             return room;
         }

@@ -6,7 +6,15 @@ namespace FPSGame
     public class BossAttackPool : MonoBehaviour
     {
         struct Shot { public GameObject model; public Vector3 velocity; public float life, damage; public int attack; }
-        struct Zone { public LineRenderer line; public Vector3 center; public float radius, remaining, duration, damage; public bool ring; public int attack; }
+        enum ZoneShape { Circle, Ring, Strip }
+        struct Zone
+        {
+            public LineRenderer line;
+            public Vector3 center, axis;
+            public float radius, halfWidth, remaining, duration, damage;
+            public ZoneShape shape;
+            public int attack;
+        }
         struct Lobbed { public GameObject model; public Vector3 from, to; public float elapsed, duration; }
         struct Impact { public GameObject model; public float remaining, size; }
         readonly Shot[] shots = new Shot[40];
@@ -18,7 +26,7 @@ namespace FPSGame
         readonly System.Collections.Generic.Dictionary<int, float> budgets = new System.Collections.Generic.Dictionary<int, float>();
         readonly System.Collections.Generic.Dictionary<int, float> damageTaken = new System.Collections.Generic.Dictionary<int, float>();
         BossEncounter encounter;
-        Material material, impactMaterial;
+        Material material, warningMaterial, impactMaterial;
         int serial;
         public int ActiveShots { get; private set; }
         public int ActiveZones { get; private set; }
@@ -26,6 +34,7 @@ namespace FPSGame
         public void Initialize(BossEncounter owner)
         {
             encounter = owner; material = new Material(Shader.Find("Sprites/Default")); material.color = new Color(1, .15f, .04f);
+            warningMaterial = new Material(material.shader);
             impactMaterial = new Material(Shader.Find("Sprites/Default")); impactMaterial.color = new Color(1,.58f,.08f,.8f);
             for (int i = 0; i < shots.Length; i++)
             {
@@ -36,7 +45,7 @@ namespace FPSGame
             for (int i = 0; i < zones.Length; i++)
             {
                 var line = new GameObject("Pooled Danger Circle").AddComponent<LineRenderer>(); line.transform.SetParent(transform);
-                line.sharedMaterial = material; line.widthMultiplier = .12f; line.loop = true; line.positionCount = 65; line.useWorldSpace = true; line.enabled = false; zones[i].line = line;
+                line.sharedMaterial = warningMaterial; line.widthMultiplier = .19f; line.loop = true; line.useWorldSpace = true; line.enabled = false; zones[i].line = line;
             }
             for (int i = 0; i < grenades.Length; i++)
             {
@@ -75,10 +84,29 @@ namespace FPSGame
         }
         public void Danger(Vector3 point, float radius, float delay, float damage, int attack, bool ring = false)
         {
+            AddZone(point, Vector3.zero, radius, 0, delay, damage, attack, ring ? ZoneShape.Ring : ZoneShape.Circle);
+        }
+
+        public void Strip(Vector3 point, Vector3 axis, float halfLength, float halfWidth, float delay, float damage, int attack)
+        {
+            AddZone(point, axis.normalized, halfLength, halfWidth, delay, damage, attack, ZoneShape.Strip);
+        }
+
+        void AddZone(Vector3 point, Vector3 axis, float radius, float halfWidth, float delay, float damage, int attack, ZoneShape shape)
+        {
             for (int i = 0; i < zones.Length; i++) if (zones[i].remaining <= 0)
             {
-                zones[i].center = point; zones[i].radius = radius; zones[i].remaining = zones[i].duration = delay;
-                zones[i].damage = damage; zones[i].attack = attack; zones[i].ring = ring; zones[i].line.enabled = true; return;
+                var line = zones[i].line;
+                zones[i] = new Zone { line = line, center = point, axis = axis, radius = radius, halfWidth = halfWidth,
+                    remaining = delay, duration = delay, damage = damage, attack = attack, shape = shape };
+                line.positionCount = shape == ZoneShape.Strip ? 4 : 64;
+                DrawZone(ref zones[i], 0);
+                line.enabled = true;
+                if (shape == ZoneShape.Ring)
+                    encounter.Game.Sound.PlayAt(DungeonSound.BossWave, point, .78f, 90, .92f, 65);
+                else if (damage > 0)
+                    encounter.Game.Sound.PlayAt(DungeonSound.BossFuse, point, .57f, 57, shape == ZoneShape.Strip ? .88f : 1, 68);
+                return;
             }
         }
         public void SetDamageBudget(int attack, float maximum) { budgets[attack] = maximum; }
@@ -131,6 +159,7 @@ namespace FPSGame
                 {
                     var hit = hits[nearest]; var target = DamageTargets.Find(hit.collider);
                     if (target != null && target.Team == DamageTeam.Player) Hurt(shot.damage, shot.attack);
+                    encounter.Game.Sound.Impact(target?.Team, hit.point);
                     Flash(hit.point, .35f); shot.life = 0;
                 }
                 if (shot.life <= 0) shot.model.SetActive(false);
@@ -141,21 +170,68 @@ namespace FPSGame
                 ref var zone = ref zones[i]; if (zone.remaining <= 0) continue;
                 zone.remaining -= Time.fixedDeltaTime;
                 float progress = 1 - Mathf.Max(0, zone.remaining) / zone.duration;
-                float radius = zone.ring ? zone.radius * progress : zone.radius;
-                for (int p = 0; p < 65; p++)
-                { float angle = p / 64f * Mathf.PI * 2; zone.line.SetPosition(p, zone.center + new Vector3(Mathf.Cos(angle) * radius, .12f, Mathf.Sin(angle) * radius)); }
-                zone.line.startColor = zone.line.endColor = Color.Lerp(new Color(1,.65f,.08f), Color.red, progress);
+                DrawZone(ref zone, progress);
                 Vector3 player = encounter.Game.player.transform.position;
-                float distance = Vector2.Distance(new Vector2(player.x, player.z), new Vector2(zone.center.x, zone.center.z));
-                if (zone.ring && Mathf.Abs(distance - radius) < .8f && player.y - encounter.transform.position.y < .65f) Hurt(zone.damage, zone.attack);
+                Vector3 offset = Vector3.ProjectOnPlane(player - zone.center, Vector3.up);
+                bool ring = zone.shape == ZoneShape.Ring;
+                // Compare the interval traversed this tick so a fast wave can't skip the player.
+                if (ring && player.y - encounter.transform.position.y < .65f)
+                {
+                    float previous = zone.radius * Mathf.Max(0, progress - Time.fixedDeltaTime / zone.duration);
+                    float distance = offset.magnitude;
+                    if (distance >= previous - .75f && distance <= zone.radius * progress + .75f) Hurt(zone.damage, zone.attack);
+                }
                 if (zone.remaining <= 0)
                 {
-                    if (!zone.ring && distance <= zone.radius && player.y - zone.center.y < 3 && !BlastBlocked(zone.center)) Hurt(zone.damage, zone.attack);
-                    if (!zone.ring && zone.damage > 0) Flash(zone.center + Vector3.up * .5f, zone.radius * .5f);
+                    if (!ring && zone.damage > 0) ResolveZone(ref zone, player, offset);
                     zone.line.enabled = false;
                 }
                 else ActiveZones++;
             }
+        }
+
+        static void DrawZone(ref Zone zone, float progress)
+        {
+            Vector3 center = zone.center + Vector3.up * .095f;
+            if (zone.shape == ZoneShape.Strip)
+            {
+                Vector3 length = zone.axis * zone.radius;
+                Vector3 width = Vector3.Cross(Vector3.up, zone.axis) * zone.halfWidth;
+                zone.line.SetPosition(0, center - length - width);
+                zone.line.SetPosition(1, center + length - width);
+                zone.line.SetPosition(2, center + length + width);
+                zone.line.SetPosition(3, center - length + width);
+            }
+            else
+            {
+                float radius = zone.shape == ZoneShape.Ring ? zone.radius * progress : zone.radius;
+                for (int i = 0; i < zone.line.positionCount; i++)
+                {
+                    float angle = i * Mathf.PI * 2 / zone.line.positionCount;
+                    zone.line.SetPosition(i, center + new Vector3(Mathf.Cos(angle) * radius, 0, Mathf.Sin(angle) * radius));
+                }
+            }
+            zone.line.widthMultiplier = zone.shape == ZoneShape.Ring ? .31f : Mathf.Lerp(.15f, .30f, progress);
+            zone.line.startColor = zone.line.endColor = Color.Lerp(new Color(1, .79f, .16f), new Color(1, .18f, .08f), progress);
+        }
+
+        void ResolveZone(ref Zone zone, Vector3 player, Vector3 offset)
+        {
+            encounter.Game.Sound.PlayAt(DungeonSound.BossBlast, zone.center, .78f, 67,
+                encounter.kind == BossKind.Enforcer ? .82f : zone.shape == ZoneShape.Strip ? .94f : 1, 70);
+            if (zone.shape == ZoneShape.Strip)
+            {
+                float along = Vector3.Dot(offset, zone.axis);
+                float sideways = Vector3.Dot(offset, Vector3.Cross(Vector3.up, zone.axis));
+                Vector3 nearest = zone.center + zone.axis * Mathf.Clamp(along, -zone.radius, zone.radius);
+                if (Mathf.Abs(along) <= zone.radius && Mathf.Abs(sideways) <= zone.halfWidth
+                    && player.y - nearest.y < 3 && !BlastBlocked(nearest)) Hurt(zone.damage, zone.attack);
+                for (int i = -2; i <= 2; i++) Flash(zone.center + zone.axis * (.39f * zone.radius * i) + Vector3.up * .45f, 1.8f);
+                return;
+            }
+            if (offset.sqrMagnitude <= zone.radius * zone.radius && player.y - zone.center.y < 3 && !BlastBlocked(zone.center))
+                Hurt(zone.damage, zone.attack);
+            Flash(zone.center + Vector3.up * .5f, zone.radius * .5f);
         }
         bool BlastBlocked(Vector3 center)
         {
@@ -171,6 +247,11 @@ namespace FPSGame
             for (int i = 0; i < impacts.Length; i++) { impacts[i].remaining = 0; if (impacts[i].model != null) impacts[i].model.SetActive(false); }
             ActiveShots = ActiveZones = 0; damaged.Clear(); budgets.Clear(); damageTaken.Clear();
         }
-        void OnDestroy() { if (material != null) Destroy(material); if (impactMaterial != null) Destroy(impactMaterial); }
+        void OnDestroy()
+        {
+            if (material != null) Destroy(material);
+            if (warningMaterial != null) Destroy(warningMaterial);
+            if (impactMaterial != null) Destroy(impactMaterial);
+        }
     }
 }

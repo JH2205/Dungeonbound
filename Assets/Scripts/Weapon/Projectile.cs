@@ -15,11 +15,13 @@ namespace FPSGame
         private Transform owner;
         private Rigidbody body;
         private float radius = .1f;
+        float weakPointMultiplier = 1;
 
-        public void Initialize(Vector3 dir, float dmg, bool fromPlayer, GameObject impactPrefab, Transform shooter = null)
+        public void Initialize(Vector3 dir, float dmg, bool fromPlayer, GameObject impactPrefab, Transform shooter = null, float weakPoint = 1)
         {
             direction = dir.normalized;
             damage = dmg;
+            weakPointMultiplier = weakPoint;
             isPlayerBullet = fromPlayer;
             hitImpactPrefab = impactPrefab;
             owner = shooter;
@@ -87,15 +89,18 @@ namespace FPSGame
         {
             if (hasHit) return;
             hasHit = true;
+            var target = DamageTargets.Find(other);
+            DungeonAudio.Current?.Impact(target?.Team, point);
             if (isPlayerBullet)
             {
-                IDamageable enemy = DamageTargets.Find(other);
+                IDamageable enemy = target;
                 if (enemy != null && enemy.Team == DamageTeam.Enemy)
                 {
-                    enemy.TakeDamage(damage);
+                    bool weak = weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(other, point);
+                    enemy.TakeDamage(damage * (weak ? weakPointMultiplier : 1));
                     if (GameManager.Instance != null)
                     {
-                        GameManager.Instance.TriggerHitmarker();
+                        GameManager.Instance.TriggerHitmarker(weak);
                     }
                 }
             }

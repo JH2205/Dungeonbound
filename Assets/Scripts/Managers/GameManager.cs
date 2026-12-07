@@ -65,7 +65,7 @@ namespace FPSGame
                 audioSource.playOnAwake = false;
                 audioSource.spatialBlend = 0f;
                 audioSource.volume = backgroundMusicVolume;
-                if (backgroundMusic != null)
+                if (backgroundMusic != null && RogueliteGame.Instance == null)
                 {
                     audioSource.clip = backgroundMusic;
                     audioSource.Play();
@@ -119,10 +119,13 @@ namespace FPSGame
             }
         }
 
-        public void TriggerHitmarker()
+        public void TriggerHitmarker(bool weakPoint = false)
         {
+            DungeonAudio.Current?.Play(weakPoint ? DungeonSound.WeakHit : DungeonSound.Hit, weakPoint ? .55f : .28f);
             if (hitmarkerCanvasGroup != null)
             {
+                if (hitmarkerCanvasGroup.TryGetComponent<Graphic>(out var marker))
+                    marker.color = weakPoint ? new Color(1, .78f, .28f) : Color.white;
                 hitmarkerCanvasGroup.alpha = 1f;
             }
         }
