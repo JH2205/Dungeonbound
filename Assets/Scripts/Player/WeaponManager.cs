@@ -104,11 +104,11 @@ namespace FPSGame
                 float scroll = Mouse.current.scroll.ReadValue().y;
                 if (scroll > 0f)
                 {
-                    newWeaponIndex = NextOwnedWeapon(1);
+                    newWeaponIndex = NextOwnedWeapon(-1);
                 }
                 else if (scroll < 0f)
                 {
-                    newWeaponIndex = NextOwnedWeapon(-1);
+                    newWeaponIndex = NextOwnedWeapon(1);
                 }
             }
 
@@ -128,7 +128,8 @@ namespace FPSGame
             bool isZooming = isSniperActive && Mouse.current != null && Mouse.current.rightButton.isPressed;
 
             float targetFOV = isZooming ? sniperZoomFOV : defaultFOV;
-            currentFOV = Mathf.Lerp(currentFOV, targetFOV, Time.deltaTime * zoomSpeed);
+            bool quickOptic = isSniperActive && RogueliteGame.Instance?.ActiveModification(3) == WeaponModification.QuickOptic;
+            currentFOV = Mathf.Lerp(currentFOV, targetFOV, Time.deltaTime * zoomSpeed * (quickOptic ? 1.55f : 1));
             playerCamera.fieldOfView = currentFOV;
         }
 
@@ -166,7 +167,6 @@ namespace FPSGame
             if (weapons[currentWeaponIndex] != null)
                 weapons[currentWeaponIndex].gameObject.SetActive(true);
 
-            DungeonAudio.Current?.Play(DungeonSound.Equip, .51f);
             UpdateWeaponNameUI();
             UpdateAmmoUI();
 
@@ -223,7 +223,7 @@ namespace FPSGame
                     }
                     else
                     {
-                        ammoText.text = $"{activeWeapon.currentClip} / {activeWeapon.currentReserve}";
+                        ammoText.SetText("{0} / {1}", activeWeapon.currentClip, activeWeapon.currentReserve);
                     }
                 }
                 else
@@ -252,28 +252,37 @@ namespace FPSGame
         }
 
         // 각 무기의 최대 예비 탄약을 기준으로 일정 비율 보충
-        public void RefillAllReserveAmmo(float percent)
+        public void CollectAmmo(float percent)
         {
-            foreach (var w in weapons)
+            if (percent > 0)
             {
-                if (w != null)
+                foreach (var w in weapons)
                 {
-                    int refillAmount = Mathf.RoundToInt(w.maxReserveAmmo * percent);
-                    w.AddReserveAmmo(refillAmount);
+                    if (w != null)
+                    {
+                        int refillAmount = Mathf.RoundToInt(w.maxReserveAmmo * percent);
+                        w.AddReserveAmmo(refillAmount);
+                    }
                 }
             }
+            if (currentWeaponIndex >= 0 && currentWeaponIndex < weapons.Length)
+                weapons[currentWeaponIndex]?.RefillMagazine();
             UpdateAmmoUI();
         }
 
         int NextOwnedWeapon(int direction)
         {
+            int slot = ScrollOrder(currentWeaponIndex);
             for (int i = 1; i <= weapons.Length; i++)
             {
-                int index = (currentWeaponIndex + direction * i + weapons.Length) % weapons.Length;
-                if (RogueliteGame.Instance == null || RogueliteGame.Instance.OwnsWeapon(index)) return index;
+                int index = ScrollOrder((slot + direction * i + weapons.Length) % weapons.Length);
+                if (weapons[index] != null && (RogueliteGame.Instance == null || RogueliteGame.Instance.OwnsWeapon(index))) return index;
             }
             return currentWeaponIndex;
         }
+
+        // 숫자 키와 저장 슬롯은 그대로 두고 휠에서 기관총과 샷건의 위치만 바꾼다.
+        int ScrollOrder(int index) => weapons.Length > 2 && (index == 1 || index == 2) ? 3 - index : index;
 
         // 거점에서 구매한 무기를 바로 장착
         public void EquipImmediately(int index)

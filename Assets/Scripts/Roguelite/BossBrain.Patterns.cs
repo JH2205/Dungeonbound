@@ -7,14 +7,17 @@ namespace FPSGame
     {
         None, AdvanceFire, Fan, Charge, Slam, CrushCombo,
         Snipe, Burst, Crossfire, DoubleSnipe,
-        Mortars, Grenades, Shockwave, LaneBarrage, TwinShockwave
+        Mortars, Grenades, Shockwave, LaneBarrage, TwinShockwave, SkyVolley, DivingSweep, EmberRain, FoundrySlam, FoundrySweep, FoundryWave,
+        FlameTrail, CrossFlames, FoundryFlares, FoundryPincer,
+        RexFlameBreath, WyvernFireBreath, PlayerPounce, BreakerFissures, FlankSuppressors, MarchingBarrage, FoundryFissures,
+        MimicTreasureBurst, AnglerBackwash, TwinScissorCut, TwinBoltTrap, GhostEncirclement
     }
 
     public partial class BossBrain
     {
-        static readonly BossPattern[] enforcer = { BossPattern.AdvanceFire, BossPattern.Fan, BossPattern.Charge, BossPattern.Slam };
-        static readonly BossPattern[] marksman = { BossPattern.Snipe, BossPattern.Burst, BossPattern.Crossfire, BossPattern.Fan };
-        static readonly BossPattern[] bombardier = { BossPattern.Mortars, BossPattern.Grenades, BossPattern.Shockwave, BossPattern.LaneBarrage };
+        static readonly BossPattern[] enforcer = { BossPattern.AdvanceFire, BossPattern.Fan, BossPattern.Charge, BossPattern.Slam, BossPattern.BreakerFissures };
+        static readonly BossPattern[] marksman = { BossPattern.Snipe, BossPattern.Burst, BossPattern.Crossfire, BossPattern.Fan, BossPattern.FlankSuppressors };
+        static readonly BossPattern[] bombardier = { BossPattern.Mortars, BossPattern.Grenades, BossPattern.Shockwave, BossPattern.LaneBarrage, BossPattern.MarchingBarrage };
 
         BossPattern SignaturePattern() => Encounter.kind == BossKind.Enforcer ? BossPattern.CrushCombo
             : Encounter.kind == BossKind.Marksman ? BossPattern.DoubleSnipe : BossPattern.TwinShockwave;
@@ -26,6 +29,7 @@ namespace FPSGame
                     : Encounter.kind == BossKind.Marksman ? BossPattern.Crossfire : BossPattern.Mortars;
 
             var choices = Encounter.kind == BossKind.Enforcer ? enforcer : Encounter.kind == BossKind.Marksman ? marksman : bombardier;
+            if (AttacksCompleted == 2 && CurrentPattern != choices[4]) return choices[4];
             bool clearShot = HasShot();
             float distance = DistanceToPlayer;
             float bestScore = float.NegativeInfinity;
@@ -55,6 +59,7 @@ namespace FPSGame
         {
             previousPattern = CurrentPattern;
             CurrentPattern = pattern;
+            counterReason = null;
             switch (pattern)
             {
                 case BossPattern.AdvanceFire: yield return AdvanceFire(); break;
@@ -71,7 +76,11 @@ namespace FPSGame
                 case BossPattern.Shockwave: yield return Shockwave(false); break;
                 case BossPattern.TwinShockwave: yield return Shockwave(true); break;
                 case BossPattern.LaneBarrage: yield return LaneBarrage(); break;
+                case BossPattern.BreakerFissures: yield return BreakerFissures(); break;
+                case BossPattern.FlankSuppressors: yield return SuppressorCrossfire(); break;
+                case BossPattern.MarchingBarrage: yield return MarchingBarrage(); break;
             }
+            aimingWeapon = false;
             AttacksCompleted++;
         }
 
@@ -115,12 +124,17 @@ namespace FPSGame
             yield return Aim(1.08f, "저격 · 붉은 조준선에서 벗어나기");
             ActionName = "저격";
             Fire(lockedAim, twice ? 17 : 24, Pool.NextAttack(), 0, 65);
-            if (!twice) yield break;
+            if (!twice)
+            {
+                if (!HasShot()) counterReason = "저격을 엄폐로 회피 · 사수 이동 중";
+                yield break;
+            }
             yield return new WaitForSeconds(.24f);
             MoveAroundPlayer(21, 39, 10);
             yield return Aim(.82f, "연속 저격 · 두 번째 조준선 피하기");
             StopMoving();
             Fire(lockedAim, 19, Pool.NextAttack(), 0, 65);
+            if (!HasShot()) counterReason = "저격을 엄폐로 회피 · 사수 이동 중";
         }
 
         IEnumerator Burst()
@@ -162,13 +176,15 @@ namespace FPSGame
             sight.transform.rotation = Quaternion.Euler(90, 0, 0);
             sight.enabled = true;
             Vector3 from = Ground(transform.position), destination = from;
+            bool hitsObstacle = false;
             for (float t = 0; t < .99f; t += Time.deltaTime)
             {
                 if (t < .63f)
                 {
                     Vector3 offset = Ground(Player.transform.position) - from;
                     Vector3 proposed = from + offset.normalized * Mathf.Clamp(offset.magnitude + 2, 6, PhaseTwo ? 27 : 24);
-                    destination = agent.Raycast(proposed, out var wall) ? Ground(wall.position) : proposed;
+                    hitsObstacle = agent.Raycast(proposed, out var wall);
+                    destination = hitsObstacle ? Ground(wall.position) : proposed;
                 }
                 Face(destination);
                 sight.transform.rotation = Quaternion.Euler(90, 0, 0);
@@ -196,6 +212,11 @@ namespace FPSGame
                 remaining -= step;
                 yield return null;
             }
+            if (hitsObstacle && !Pool.DamagedPlayer(id) && Vector3.Distance(Ground(transform.position), destination) < 2)
+            {
+                Encounter.Game.Sound.PlayAt(DungeonSound.BossBlast, transform.position, .63f, 69, .78f, 85);
+                counterReason = "돌진 충돌 · 경직";
+            }
         }
 
         IEnumerator Slam()
@@ -208,6 +229,7 @@ namespace FPSGame
         IEnumerator CrushCombo()
         {
             yield return Charge();
+            if (counterReason != null) yield break;
             yield return new WaitForSeconds(.15f);
             yield return Slam();
         }
@@ -223,6 +245,7 @@ namespace FPSGame
                 if (i < 2) yield return new WaitForSeconds(.33f);
             }
             yield return new WaitForSeconds(1.34f);
+            if (!Pool.DamagedPlayer(id)) counterReason = "포격 회피 · 포격수 장전 중";
         }
 
         IEnumerator Grenades()
@@ -271,7 +294,68 @@ namespace FPSGame
             yield return new WaitForSeconds(.36f);
             Vector3 secondLane = Ground(player + side * (random.Next(2) == 0 ? -6 : 6), clamp: true);
             Pool.Strip(secondLane, axis, 12, 1.75f, 1.15f, 22, id);
-            yield return new WaitForSeconds(1.21f);
+            yield return new WaitForSeconds(1.25f);
+            if (!Pool.DamagedPlayer(id)) counterReason = "포격 회피 · 포격수 장전 중";
+        }
+
+        IEnumerator BreakerFissures()
+        {
+            StopMoving();
+            Vector3 center = Ground(transform.position);
+            Vector3 forward = AttackAxis(center);
+            Face(center + forward);
+            Warn("집행관 쐐기 충격");
+            int attack = Pool.NextAttack();
+            Pool.Strip(center + forward * 11, forward, 10.5f, 1.6f, 1.14f, 22, attack);
+            yield return new WaitForSeconds(.64f);
+            foreach (int sign in new[] { -1, 1 })
+            {
+                Vector3 branch = Quaternion.AngleAxis(sign * (PhaseTwo ? 40 : 33), Vector3.up) * forward;
+                Pool.Strip(center + branch * 10, branch, 9.5f, 1.45f, .95f, 22, attack);
+            }
+            yield return new WaitForSeconds(1.01f);
+        }
+
+        IEnumerator SuppressorCrossfire()
+        {
+            StopMoving();
+            Warn("사수 측면 유도 사격");
+            Vector3 target = Ground(Player.transform.position);
+            Vector3 across = Vector3.Cross(Vector3.up, AttackAxis(Ground(transform.position)));
+            Vector3 flank = ArenaClamp(target + across * (PhaseTwo ? 12 : 9), 28);
+            int attack = Pool.NextAttack();
+            Pool.SetDamageBudget(attack, 23);
+            Pool.Lob(Muzzle, flank, .94f, 2.5f, 15, attack);
+            yield return Aim(1.10f, "사수 측면 유도 사격");
+            Vector3 origin = flank + Vector3.up * .95f;
+            Vector3 direction = (lockedAim - origin).normalized;
+            Fire(lockedAim, 12, attack, 0, 42);
+            Pool.Flash(origin, .8f);
+            for (int i = -1; i <= 1; i++)
+            {
+                Pool.Shoot(origin, Quaternion.AngleAxis(i * 9, Vector3.up) * direction, 29, 9, attack);
+                ShotsFired++;
+            }
+            yield return new WaitForSeconds(.48f);
+        }
+
+        IEnumerator MarchingBarrage()
+        {
+            StopMoving();
+            Warn("포격수 연쇄 유탄");
+            Vector3 start = Ground(transform.position);
+            Vector3 target = Ground(Player.transform.position);
+            Vector3 axis = AttackAxis(start, target);
+            int attack = Pool.NextAttack();
+            for (int i = -1; i <= 1; i++)
+            {
+                Vector3 impact = ArenaClamp(target + axis * (i * 5.8f), 32);
+                Face(impact);
+                ShotEffects(true);
+                Pool.Lob(Muzzle, impact, .93f, PhaseTwo ? 4.45f : 3.7f, 23, attack);
+                yield return new WaitForSeconds(i == 1 ? 1f : .43f);
+            }
+            if (!Pool.DamagedPlayer(attack)) counterReason = "포격수 재장전";
         }
     }
 }

@@ -22,9 +22,8 @@ namespace FPSGame
                 if (kind == InteractionKind.BossGate) return boss != null && boss.CanEnter;
                 if (kind == InteractionKind.Shop || kind == InteractionKind.Upgrades || kind == InteractionKind.DungeonEntrance)
                     return game.State == ExpeditionState.Hub;
-                if (kind == InteractionKind.Treasure) return game.IsPlaying && game.ActiveRoomIndex >= 0 && game.rooms[game.ActiveRoomIndex].rewardRoom && !game.TreasureClaimed;
-                return game.IsPlaying && game.rooms.Length > 0 && game.rooms[game.rooms.Length - 1].Cleared
-                    && (!TryGetComponent<ReturnPortalVisual>(out var portal) || portal.IsReady);
+                if (kind == InteractionKind.Treasure) return game.IsPlaying && game.ActiveRoomIndex >= 0 && game.rooms[game.ActiveRoomIndex].rewardRoom && game.rooms[game.ActiveRoomIndex].Cleared && !game.TreasureClaimed;
+                return game.CanChooseExit;
             }
         }
         void OnEnable() { if (!All.Contains(this)) All.Add(this); }
@@ -35,10 +34,10 @@ namespace FPSGame
             var game = RogueliteGame.Instance;
             if (kind == InteractionKind.Shop) game.ui.ShowShop();
             else if (kind == InteractionKind.Upgrades) game.ui.ShowUpgrades();
-            else if (kind == InteractionKind.DungeonEntrance) game.BeginExpedition();
+            else if (kind == InteractionKind.DungeonEntrance) game.ui.ShowDepthSelection();
             else if (kind == InteractionKind.Treasure) game.ui.ShowTreasure();
             else if (kind == InteractionKind.BossGate) boss.BeginIntro();
-            else game.ReturnToHub(true);
+            else game.ShowExitChoice();
         }
     }
 }

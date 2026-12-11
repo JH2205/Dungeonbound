@@ -13,6 +13,8 @@ namespace FPSGame
             return collider.GetComponentInParent<IDamageable>();
         }
 
+        public static bool IsArmored(IDamageable target) => target is BossHealth || target is ColossusHitZone;
+
         public static bool IsWeakPoint(Collider collider, Vector3 point)
         {
             if (!(collider is CapsuleCollider capsule) || capsule.direction != 1) return false;
@@ -29,14 +31,18 @@ namespace FPSGame
         public bool Dead => Current <= 0;
         public bool Vulnerable { get; set; }
         public BossEncounter encounter;
-        int supplyStage;
-        public void Initialize(BossEncounter owner, float hp) { encounter = owner; Maximum = Current = hp; Vulnerable = false; supplyStage = 0; }
+        BossBrain actor;
+        public void Initialize(BossEncounter owner, float hp)
+        {
+            encounter = owner; Maximum = Current = hp; Vulnerable = false;
+            actor = GetComponent<BossBrain>();
+        }
         public void TakeDamage(float amount)
         {
             if (!Vulnerable || Dead || amount <= 0 || encounter.State != BossEncounterState.Fighting) return;
-            Current = Mathf.Max(0, Current - amount);
-            while (supplyStage < 2 && Current / Maximum <= (supplyStage == 0 ? .7f : .35f))
-            { encounter.DropSupply(supplyStage); supplyStage++; }
+            float multiplier = encounter.kind != BossKind.Colossus && actor.CounterOpen ? 1.35f : 1;
+            Current = Mathf.Max(0, Current - amount * multiplier * actor.ExpansionArmor);
+            encounter.OnBossDamaged();
             // 결산은 LateUpdate에서 수행. 같은 물리 프레임의 플레이어 사망을 먼저 확인
         }
     }

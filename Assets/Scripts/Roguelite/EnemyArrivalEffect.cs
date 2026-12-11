@@ -17,9 +17,9 @@ namespace FPSGame
         bool started;
         float startsAt;
 
-        public static void Play(Vector3 position, Transform parent, Material material, AudioClip cue, EnemyRole role, float startsAt)
+        public static EnemyArrivalEffect Play(Vector3 position, Transform parent, Material material, AudioClip cue, EnemyRole role, float startsAt)
         {
-            if (material == null) return;
+            if (material == null) return null;
             var root = new GameObject("Enemy Arrival");
             root.transform.SetParent(parent, false);
             root.transform.position = position;
@@ -28,6 +28,7 @@ namespace FPSGame
             effect.properties = new MaterialPropertyBlock();
             effect.properties.SetColor(Tint, role switch
             {
+                EnemyRole.Shield => new Color(1, .44f, .19f),
                 EnemyRole.Sniper => new Color(1, .71f, .34f),
                 EnemyRole.Flanker => new Color(.84f, .39f, 1),
                 EnemyRole.Skirmisher => new Color(.35f, 1, .88f),
@@ -51,6 +52,7 @@ namespace FPSGame
                 effect.audioSource = sound;
             }
             effect.Update();
+            return effect;
         }
 
         MeshRenderer Quad(string label, Material material, Vector3 center, Quaternion rotation, Vector2 size)

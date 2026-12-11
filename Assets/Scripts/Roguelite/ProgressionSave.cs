@@ -7,25 +7,28 @@ namespace FPSGame
     [Serializable]
     public class ProgressionData
     {
-        public int version = 1;
+        internal const int GoldLimit = 10000000;
+        internal const int CurrentVersion = 4;
+        public int version = CurrentVersion;
         public int gold = 100;
         public bool[] ownedWeapons = { true, false, false, false };
         public int healthLevel, damageLevel, ammoLevel, completedRuns, deaths;
+        public int highestClearedDepth;
         public int seenBosses, lastBoss;
+        public int ownedModifications;
+        public int[] equippedModifications = new int[3];
 
-        internal int BossCandidates
-        {
-            get
-            {
-                int remaining = DungeonLayout.AllBossKinds & ~seenBosses;
-                return remaining != 0 ? remaining : DungeonLayout.AllBossKinds & ~lastBoss;
-            }
-        }
     }
 
     // 이번 탐험의 상태와 따로 저장하는 돈, 무기 해금, 영구 강화
     public static class ProgressionSave
     {
+        [Serializable]
+        class LegacyDepthProgress
+        {
+            public int nextDepth;
+        }
+
         public static string PathOverride { get; set; }
         public static string FilePath => PathOverride ?? Path.Combine(Application.persistentDataPath, "progression-v1.json");
 
@@ -39,15 +42,37 @@ namespace FPSGame
                 try
                 {
                     if (!File.Exists(path)) continue;
-                    var data = JsonUtility.FromJson<ProgressionData>(File.ReadAllText(path));
+                    string json = File.ReadAllText(path);
+                    var data = JsonUtility.FromJson<ProgressionData>(json);
                     if (data == null || data.ownedWeapons == null || data.ownedWeapons.Length != 4) continue;
                     data.ownedWeapons[0] = true;
-                    data.gold = Mathf.Clamp(data.gold, 0, 10000000);
+                    data.gold = Mathf.Clamp(data.gold, 0, ProgressionData.GoldLimit);
                     data.healthLevel = Mathf.Clamp(data.healthLevel, 0, 5);
                     data.damageLevel = Mathf.Clamp(data.damageLevel, 0, 5);
                     data.ammoLevel = Mathf.Clamp(data.ammoLevel, 0, 5);
                     data.completedRuns = Mathf.Max(0, data.completedRuns);
                     data.deaths = Mathf.Max(0, data.deaths);
+                    if (data.version < ProgressionData.CurrentVersion)
+                    {
+                        var legacy = JsonUtility.FromJson<LegacyDepthProgress>(json);
+                        int cleared = Mathf.Clamp(legacy.nextDepth, 1, DungeonLayout.MaxDepth + 1) - 1;
+                        data.highestClearedDepth = Mathf.Max(data.highestClearedDepth, cleared);
+                    }
+                    data.highestClearedDepth = Mathf.Clamp(data.highestClearedDepth, 0, DungeonLayout.MaxDepth);
+                    data.version = ProgressionData.CurrentVersion;
+                    if (data.equippedModifications == null || data.equippedModifications.Length != 3)
+                        data.equippedModifications = new int[3];
+                    int validMods = 0;
+                    for (int weapon = 1; weapon <= 3; weapon++)
+                    {
+                        int first = (int)WeaponModifications.Option(weapon, 0);
+                        int second = (int)WeaponModifications.Option(weapon, 1);
+                        if (data.ownedWeapons[weapon]) validMods |= (1 << first) | (1 << second);
+                        int mod = data.equippedModifications[weapon - 1];
+                        if ((mod != first && mod != second) || (data.ownedModifications & (1 << mod)) == 0
+                            || !data.ownedWeapons[weapon]) data.equippedModifications[weapon - 1] = 0;
+                    }
+                    data.ownedModifications &= validMods;
                     data.seenBosses &= DungeonLayout.AllBossKinds;
                     data.lastBoss &= DungeonLayout.AllBossKinds;
                     if ((data.lastBoss & (data.lastBoss - 1)) != 0) data.lastBoss = 0;

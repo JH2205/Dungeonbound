@@ -6,36 +6,45 @@ namespace FPSGame
     public class BossAttackPool : MonoBehaviour
     {
         struct Shot { public GameObject model; public Vector3 velocity; public float life, damage; public int attack; }
-        enum ZoneShape { Circle, Ring, Strip }
+        enum ZoneShape { Circle, Ring, Strip, Sector }
         struct Zone
         {
             public LineRenderer line;
             public Vector3 center, axis;
-            public float radius, halfWidth, remaining, duration, damage;
+            public float radius, halfWidth, remaining, duration, damage, halfAngle, innerRadius;
             public ZoneShape shape;
             public int attack;
         }
         struct Lobbed { public GameObject model; public Vector3 from, to; public float elapsed, duration; }
         struct Impact { public GameObject model; public float remaining, size; }
         readonly Shot[] shots = new Shot[40];
-        readonly Zone[] zones = new Zone[3];
+        Zone[] zones;
         readonly Lobbed[] grenades = new Lobbed[6];
         readonly Impact[] impacts = new Impact[12];
         readonly RaycastHit[] castBuffer = new RaycastHit[32];
         readonly System.Collections.Generic.HashSet<int> damaged = new System.Collections.Generic.HashSet<int>();
+        readonly System.Collections.Generic.HashSet<int> landed = new System.Collections.Generic.HashSet<int>();
         readonly System.Collections.Generic.Dictionary<int, float> budgets = new System.Collections.Generic.Dictionary<int, float>();
         readonly System.Collections.Generic.Dictionary<int, float> damageTaken = new System.Collections.Generic.Dictionary<int, float>();
         BossEncounter encounter;
+        float damageMultiplier;
         Material material, warningMaterial, impactMaterial;
         int serial;
         public int ActiveShots { get; private set; }
         public int ActiveZones { get; private set; }
-        public int NextAttack() { if (++serial > 1000000) { serial = 1; damaged.Clear(); } return serial; }
+        public int NextAttack() { if (++serial > 1000000) { serial = 1; damaged.Clear(); landed.Clear(); } return serial; }
         public void Initialize(BossEncounter owner)
         {
-            encounter = owner; material = new Material(Shader.Find("Sprites/Default")); material.color = new Color(1, .15f, .04f);
+            encounter = owner; damageMultiplier = ExpeditionBalance.BossDamage(owner.Game.Depth);
+            zones = new Zone[owner.kind == BossKind.Tyrannosaur ? 6 : 3];
+            material = new Material(Shader.Find("Sprites/Default")); material.color = new Color(1, .15f, .04f);
             warningMaterial = new Material(material.shader);
             impactMaterial = new Material(Shader.Find("Sprites/Default")); impactMaterial.color = new Color(1,.58f,.08f,.8f);
+            if (owner.kind == BossKind.Anglerfish)
+            {
+                material.color = new Color(.28f, .79f, 1);
+                impactMaterial.color = new Color(.53f, .88f, 1, .82f);
+            }
             for (int i = 0; i < shots.Length; i++)
             {
                 var model = GameObject.CreatePrimitive(PrimitiveType.Sphere); model.name = "Pooled Boss Round"; model.transform.SetParent(transform);
@@ -60,7 +69,7 @@ namespace FPSGame
                 model.SetActive(false); impacts[i].model = model;
             }
         }
-        void Flash(Vector3 position, float size)
+        internal void Flash(Vector3 position, float size)
         {
             for (int i = 0; i < impacts.Length; i++) if (impacts[i].remaining <= 0)
             { impacts[i].remaining = .28f; impacts[i].size = size; impacts[i].model.transform.position = position; impacts[i].model.transform.localScale = Vector3.one * size; impacts[i].model.SetActive(true); return; }
@@ -92,13 +101,19 @@ namespace FPSGame
             AddZone(point, axis.normalized, halfLength, halfWidth, delay, damage, attack, ZoneShape.Strip);
         }
 
-        void AddZone(Vector3 point, Vector3 axis, float radius, float halfWidth, float delay, float damage, int attack, ZoneShape shape)
+        public void Sector(Vector3 point, Vector3 axis, float innerRadius, float radius, float halfAngle, float delay, float damage, int attack)
+        {
+            AddZone(point, axis.normalized, radius, 0, delay, damage, attack, ZoneShape.Sector, halfAngle, innerRadius);
+        }
+
+        void AddZone(Vector3 point, Vector3 axis, float radius, float halfWidth, float delay, float damage, int attack,
+            ZoneShape shape, float halfAngle = 0, float innerRadius = 0)
         {
             for (int i = 0; i < zones.Length; i++) if (zones[i].remaining <= 0)
             {
                 var line = zones[i].line;
                 zones[i] = new Zone { line = line, center = point, axis = axis, radius = radius, halfWidth = halfWidth,
-                    remaining = delay, duration = delay, damage = damage, attack = attack, shape = shape };
+                    remaining = delay, duration = delay, damage = damage, attack = attack, shape = shape, halfAngle = halfAngle, innerRadius = innerRadius };
                 line.positionCount = shape == ZoneShape.Strip ? 4 : 64;
                 DrawZone(ref zones[i], 0);
                 line.enabled = true;
@@ -109,17 +124,22 @@ namespace FPSGame
                 return;
             }
         }
-        public void SetDamageBudget(int attack, float maximum) { budgets[attack] = maximum; }
+        public bool DamagedPlayer(int attack) => landed.Contains(attack);
+        public void SetDamageBudget(int attack, float maximum) { budgets[attack] = maximum * damageMultiplier; }
         public void Hurt(float amount, int attack)
         {
             if (encounter.State != BossEncounterState.Fighting || amount <= 0) return;
+            amount *= damageMultiplier;
             if (budgets.TryGetValue(attack, out float maximum))
             {
                 damageTaken.TryGetValue(attack, out float taken); amount = Mathf.Min(amount, maximum - taken);
                 if (amount <= 0) return; damageTaken[attack] = taken + amount;
             }
             else { if (!damaged.Add(attack)) return; }
-            encounter.Game.player.TakeDamage(amount);
+            var player = encounter.Game.player;
+            float health = player.currentHealth;
+            player.TakeDamage(amount);
+            if (player.currentHealth < health) landed.Add(attack);
         }
         void FixedUpdate()
         {
@@ -159,7 +179,7 @@ namespace FPSGame
                 {
                     var hit = hits[nearest]; var target = DamageTargets.Find(hit.collider);
                     if (target != null && target.Team == DamageTeam.Player) Hurt(shot.damage, shot.attack);
-                    encounter.Game.Sound.Impact(target?.Team, hit.point);
+                    if (target == null) encounter.Game.Sound.SurfaceImpact(hit.point);
                     Flash(hit.point, .35f); shot.life = 0;
                 }
                 if (shot.life <= 0) shot.model.SetActive(false);
@@ -202,6 +222,17 @@ namespace FPSGame
                 zone.line.SetPosition(2, center + length + width);
                 zone.line.SetPosition(3, center - length + width);
             }
+            else if (zone.shape == ZoneShape.Sector)
+            {
+                int half = zone.line.positionCount / 2;
+                for (int i = 0; i < half; i++)
+                {
+                    float angle = Mathf.Lerp(-zone.halfAngle, zone.halfAngle, i / (half - 1f));
+                    Vector3 radial = Quaternion.AngleAxis(angle, Vector3.up) * zone.axis;
+                    zone.line.SetPosition(i, center + radial * zone.radius);
+                    zone.line.SetPosition(zone.line.positionCount - i - 1, center + radial * zone.innerRadius);
+                }
+            }
             else
             {
                 float radius = zone.shape == ZoneShape.Ring ? zone.radius * progress : zone.radius;
@@ -229,15 +260,41 @@ namespace FPSGame
                 for (int i = -2; i <= 2; i++) Flash(zone.center + zone.axis * (.39f * zone.radius * i) + Vector3.up * .45f, 1.8f);
                 return;
             }
+            if (zone.shape == ZoneShape.Sector)
+            {
+                float distance = offset.magnitude;
+                if (distance >= zone.innerRadius && distance <= zone.radius
+                    && Vector3.Angle(zone.axis, offset) <= zone.halfAngle && player.y - zone.center.y < 3 && !BlastBlocked(zone.center))
+                    Hurt(zone.damage, zone.attack);
+                for (int i = -1; i <= 1; i++)
+                {
+                    Vector3 radial = Quaternion.AngleAxis(i * zone.halfAngle * .55f, Vector3.up) * zone.axis;
+                    Flash(zone.center + radial * (zone.radius * .68f) + Vector3.up * .45f, 2.3f);
+                }
+                return;
+            }
             if (offset.sqrMagnitude <= zone.radius * zone.radius && player.y - zone.center.y < 3 && !BlastBlocked(zone.center))
                 Hurt(zone.damage, zone.attack);
             Flash(zone.center + Vector3.up * .5f, zone.radius * .5f);
         }
-        bool BlastBlocked(Vector3 center)
+        bool BlastBlocked(Vector3 center) => !HasClearLine(center + Vector3.up * .4f, encounter.Game.player.AimPoint);
+
+        internal bool HasClearLine(Vector3 origin, Vector3 target)
         {
-            foreach (var hit in Physics.RaycastAll(center + Vector3.up * .4f, encounter.Game.player.AimPoint - (center + Vector3.up * .4f), Vector3.Distance(center + Vector3.up * .4f, encounter.Game.player.AimPoint), 1, QueryTriggerInteraction.Ignore))
-                if (DamageTargets.Find(hit.collider) == null) return true;
-            return false;
+            Vector3 delta = target - origin;
+            float distance = delta.magnitude;
+            if (distance < .01f) return true;
+            Vector3 direction = delta / distance;
+            int count = Physics.RaycastNonAlloc(origin, direction, castBuffer, distance, 1, QueryTriggerInteraction.Ignore);
+            var hits = castBuffer;
+            if (count == hits.Length)
+            {
+                hits = Physics.RaycastAll(origin, direction, distance, 1, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            for (int i = 0; i < count; i++)
+                if (DamageTargets.Find(hits[i].collider) == null) return false;
+            return true;
         }
         public void Clear()
         {
@@ -245,7 +302,7 @@ namespace FPSGame
             for (int i = 0; i < zones.Length; i++) { zones[i].remaining = 0; if (zones[i].line != null) zones[i].line.enabled = false; }
             for (int i = 0; i < grenades.Length; i++) if (grenades[i].model != null) grenades[i].model.SetActive(false);
             for (int i = 0; i < impacts.Length; i++) { impacts[i].remaining = 0; if (impacts[i].model != null) impacts[i].model.SetActive(false); }
-            ActiveShots = ActiveZones = 0; damaged.Clear(); budgets.Clear(); damageTaken.Clear();
+            ActiveShots = ActiveZones = 0; damaged.Clear(); landed.Clear(); budgets.Clear(); damageTaken.Clear();
         }
         void OnDestroy()
         {

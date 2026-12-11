@@ -11,7 +11,7 @@ public partial class AdvancedDungeonTestRunner
 {
     IEnumerator TestExpeditionRewards()
     {
-        Game.AddGold(225);
+        Game.AddGold(RogueliteGame.WeaponPrices[3]);
         Check(Game.BuyWeapon(3), "The reward playtest unlocks the sniper rifle through the normal shop");
         var unarmedChoices = ExpeditionRewards.Choose(189, false);
         Check(!unarmedChoices.Contains(ExpeditionReward.SniperWeakPoint) && unarmedChoices.Distinct().Count() == 3,
@@ -53,7 +53,7 @@ public partial class AdvancedDungeonTestRunner
             }
             else yield return TestRewardDamage(wanted);
 
-            Game.ReturnToHub(false);
+            Game.ReturnToHub();
             Check(Game.ActiveRelic == ExpeditionReward.None && !Game.DodgeRoundReady && Game.ReloadDurationMultiplier == 1,
                 wanted + " expires when the expedition ends");
         }
@@ -66,13 +66,23 @@ public partial class AdvancedDungeonTestRunner
         Game.SeedOverride = seed;
         Game.BeginExpedition();
         yield return WaitGenerated();
-        yield return WaitForSpawns(Game.rooms[0]);
+        yield return Enter(0);
         Freeze();
         Kill();
+        yield return OpenCurrentTreasure();
+    }
+
+    IEnumerator OpenCurrentTreasure()
+    {
         int reward = Array.FindIndex(Game.rooms, room => room.rewardRoom);
         var nodes = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
-        foreach (int next in DungeonLayout.Route(nodes, 0, reward).Skip(1)) { yield return Enter(next); Kill(); }
+        foreach (int next in DungeonLayout.Route(nodes, 0, reward).Skip(1))
+        {
+            yield return Enter(next);
+            yield return ClearTestRoom(Game.rooms[next]);
+        }
         var chest = RogueInteractable.All.Single(item => item.kind == InteractionKind.Treasure);
+        Check(chest.CanUse, "The treasure chest can be used after clearing the route to it");
         Move(chest.transform.position + new Vector3(0, .06f, -3.6f));
         yield return new WaitForSecondsRealtime(.18f);
         Keys(Key.E);
@@ -109,7 +119,7 @@ public partial class AdvancedDungeonTestRunner
             Check(!Game.player.IsDodging && Game.DodgeRoundReady, "Completing a real dodge arms the enhanced round");
         }
 
-        float FireAt(float height)
+        float FireAt(float height, DungeonSound impact)
         {
             weapon.ResetAmmo();
             var camera = Game.player.playerCamera;
@@ -117,11 +127,14 @@ public partial class AdvancedDungeonTestRunner
             camera.rotation = Quaternion.LookRotation(target - camera.position);
             float before = (float)health.GetValue(probe);
             Check(weapon.Fire(), "The player's equipped weapon fires at the damage probe");
+            Check(Game.Sound.GetComponentsInChildren<AudioSource>().Any(source => source.spatialBlend == 1
+                && source.clip == Game.Sound.Clip(impact) && Vector3.Distance(source.transform.position, target) < 1),
+                "A real hit plays " + impact + " at the enemy, using a positional audio source");
             return before - (float)health.GetValue(probe);
         }
 
-        float enhanced = FireAt(dodge ? 0 : .40f);
-        float normal = FireAt(0);
+        float enhanced = FireAt(dodge ? 0 : .40f, dodge ? DungeonSound.Hit : DungeonSound.WeakHit);
+        float normal = FireAt(0, DungeonSound.Hit);
         float bonus = dodge ? 1.45f : 1.60f;
         Check(Mathf.Abs(normal - weapon.damage) < .03f && Mathf.Abs(enhanced - normal * bonus) < .03f,
             dodge ? "Only the first shot after a dodge deals 45 percent extra damage" : "A real sniper head hit gains 60 percent damage while a body shot stays normal");

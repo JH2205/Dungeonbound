@@ -11,6 +11,7 @@ namespace FPSGame
     {
         public int roomIndex, combatNumber;
         public bool rewardRoom;
+        public bool EliteReward { get; set; }
         public string displayName;
         public RoomTemplate template;
         public Vector2 roomSize;
@@ -23,24 +24,20 @@ namespace FPSGame
         public GameObject[] gates;
         public bool Started { get; private set; }
         public bool Cleared { get; private set; }
-        public bool Spawning => pendingSpawns > 0;
+        public bool Spawning { get; private set; }
+        public int WaveNumber { get; private set; }
+        public int WaveCount { get; private set; } = 1;
+        public string Objective => Cleared ? "정리 완료" : WaveCount > 1
+            ? $"{WaveNumber}/{WaveCount}차 교전 · 남은 적 {AliveCount}" : "남은 적 " + AliveCount;
         public int AliveCount => enemies.Count + pendingSpawns;
         public float FirstAttackAllowedAt { get; private set; }
-        public string CombatHint => template switch
-        {
-            RoomTemplate.Gallery => "2층 조준선을 보고 엄폐하세요.",
-            RoomTemplate.WideHall => "양쪽으로 움직이는 사수를 주의하세요.",
-            RoomTemplate.PillarCourt => "기둥 사이에서 가까이 오는 적을 주의하세요.",
-            RoomTemplate.FlankCourt => "중앙 벽 양옆에서 우회하는 적을 주의하세요.",
-            _ => "방을 정리하면 문이 열립니다."
-        };
         public EnemyAI[] Residents => residentCache;
         public bool SimulationActive { get; private set; }
         public bool CanFight => game != null && game.IsPlaying && Started && !Cleared;
         public bool CanNoticePlayer => CanFight
             && Mathf.Abs(game.player.transform.position.x - transform.position.x) <= roomSize.x / 2 + 6
             && Mathf.Abs(game.player.transform.position.z - transform.position.z) <= roomSize.y / 2 + 6;
-        public int AttackLimit => game == null ? 2 : Mathf.Min(3, 2 + (game.Rank - 1) / 2);
+        public int AttackLimit => game != null && game.Depth >= 5 ? 3 : 2;
         public int ActiveAttackCount => attacks.Count(p => p.Key != null && !p.Key.IsDead && p.Value > Time.time);
         readonly HashSet<EnemyAI> enemies = new HashSet<EnemyAI>();
         EnemyAI[] residentCache = System.Array.Empty<EnemyAI>();
@@ -65,60 +62,53 @@ namespace FPSGame
                 RogueliteGame.Instance.EnterRoom(roomIndex);
         }
 
-        public void ResetRoom()
-        {
-            StopAllCoroutines();
-            pendingSpawns = 0;
-            spawnPlan = null;
-            reservedSpawnPositions = null;
-            FirstAttackAllowedAt = 0;
-            if (arrivalEffects != null)
-            {
-                arrivalEffects.gameObject.SetActive(false);
-                Destroy(arrivalEffects.gameObject);
-                arrivalEffects = null;
-            }
-            foreach (var enemy in enemies) if (enemy != null) { enemy.Died -= EnemyDied; enemy.gameObject.SetActive(false); Destroy(enemy.gameObject); }
-            enemies.Clear();
-            residentCache = System.Array.Empty<EnemyAI>(); SimulationActive = false;
-            attacks.Clear(); nextAttackOpening = 0;
-            Started = Cleared = false;
-            foreach (var gate in gates) gate.SetActive(false);
-        }
-
         public void Begin(RogueliteGame owner)
         {
             if (Started) return;
             Started = true;
             game = owner;
-            if (template == RoomTemplate.Antechamber) { Cleared = true; return; }
+            if (template is RoomTemplate.Antechamber or RoomTemplate.Arrival)
+            {
+                Cleared = true;
+                return;
+            }
             if (template == RoomTemplate.BossArena) return;
-            if (rewardRoom) { Cleared = true; game.ui.Notify("보상방 · 상자를 보고 E키로 보상을 선택하세요."); return; }
+            if (rewardRoom && !EliteReward)
+            {
+                Cleared = true;
+                if (owner.Depth >= 3 && owner.generator != null)
+                    owner.generator.Supply(transform.position + new Vector3(-3, .62f, -1), transform);
+                game.ui.Notify(displayName + " · 상자를 보고 E로 보상을 선택하세요.");
+                return;
+            }
             if (spawnPlan == null) PrepareEncounter(owner);
-            pendingSpawns = spawnPlan.Count;
-            if (pendingSpawns == 0) { CompleteCombat(); return; }
+            if (spawnPlan.Count == 0) { CompleteCombat(); return; }
             foreach (var gate in gates) gate.SetActive(true);
             PlayGate(.44f, .85f);
-            game.ui.Notify(displayName + " · " + CombatHint);
-            SpawnEncounter();
+            game.ui.Notify("");
+            arrivalEffects = new GameObject("Room Arrival Effects").transform;
+            arrivalEffects.SetParent(transform, false);
+            StartNextWave(0);
         }
 
         // 로딩 중에는 점유와 이동 경로를 검사하고 좌표만 저장
         public void PrepareEncounter(RogueliteGame owner)
         {
             game = owner;
-            if (spawnPlan != null || rewardRoom || template == RoomTemplate.BossArena || template == RoomTemplate.Antechamber) return;
+            if (spawnPlan != null || rewardRoom && !EliteReward ||
+                template is RoomTemplate.BossArena or RoomTemplate.Antechamber or RoomTemplate.Arrival) return;
             spawnPlan = new List<SpawnSite>();
             var occupied = new List<Vector3>();
             if (tacticalSpawns.Length > 0)
             {
-                foreach (var marker in tacticalSpawns.Where(s => s.minimumRank <= owner.Rank))
+                foreach (var marker in tacticalSpawns.Where(s => s.minimumDepth <= owner.Depth))
                 {
-                    if (!FindSpawnPosition(marker, occupied, false, out Vector3 position))
+                    if (!FindSpawnPosition(marker, occupied, 0, out Vector3 position))
                         throw new System.InvalidOperationException("입구와 떨어진 적 생성 공간이 부족합니다: " + name + "/" + marker.role);
                     occupied.Add(position);
                     spawnPlan.Add(new SpawnSite { position = position, marker = marker });
                 }
+                WaveCount = spawnPlan.Count == 0 ? 1 : spawnPlan.Max(site => site.marker.wave) + 1;
                 return;
             }
 
@@ -134,33 +124,51 @@ namespace FPSGame
             }
         }
 
-        void SpawnEncounter()
+        void StartNextWave(float delay)
         {
-            arrivalEffects = new GameObject("Room Arrival Effects").transform;
-            arrivalEffects.SetParent(transform, false);
+            int wave = WaveNumber++;
+            var arrivals = spawnPlan.Where(site => (site.marker != null ? site.marker.wave : 0) == wave).ToArray();
+            pendingSpawns = arrivals.Length;
+            Spawning = true;
+            StartCoroutine(SpawnWave(arrivals, delay));
+        }
+
+        IEnumerator SpawnWave(SpawnSite[] arrivals, float delay)
+        {
+            if (delay > 0) yield return new WaitForSeconds(delay);
+            if (!CanFight) yield break;
             float enteredAt = Time.time;
             var material = game.generator != null ? game.generator.palette.enemyArrival : null;
-            reservedSpawnPositions = spawnPlan.Select(site => site.position).ToArray();
+            reservedSpawnPositions = arrivals.Select(site => site.position).ToArray();
             bool fastEntry = game.player.IsEnteringQuickly;
-            FirstAttackAllowedAt = enteredAt + SpawnStagger(spawnPlan.Count - 1) + EnemyArrivalEffect.AppearanceDelay + (fastEntry ? .72f : .51f);
-            for (int i = 0; i < spawnPlan.Count; i++)
-                StartCoroutine(SpawnWithCue(spawnPlan[i], i, material, enteredAt + SpawnStagger(i)));
+            FirstAttackAllowedAt = enteredAt + SpawnStagger(arrivals.Length - 1) + EnemyArrivalEffect.AppearanceDelay + (fastEntry ? .72f : .51f);
+            if (WaveCount > 1) game.ui.Notify($"모래 벌판 · {WaveNumber}차 적 접근");
+            for (int i = 0; i < arrivals.Length; i++)
+            {
+                var site = arrivals[i];
+                if (WaveCount > 1 && site.marker != null && IsNearPlayer(site.position, 10)
+                    && FindSpawnPosition(site.marker, OtherReservedSites(i), 10, out Vector3 alternate))
+                    site.position = reservedSpawnPositions[i] = alternate;
+                StartCoroutine(SpawnWithCue(site, i, material, enteredAt + SpawnStagger(i)));
+            }
         }
+
+        IEnumerable<Vector3> OtherReservedSites(int index) => reservedSpawnPositions.Where((_, i) => i != index);
 
         IEnumerator SpawnWithCue(SpawnSite site, int index, Material material, float cueAt)
         {
             EnemyRole role = site.marker != null ? site.marker.role : EnemyRole.Rifleman;
-            EnemyArrivalEffect.Play(site.position, arrivalEffects, material, game.ArrivalCue, role, cueAt);
+            var cue = EnemyArrivalEffect.Play(site.position, arrivalEffects, material, game.ArrivalCue, role, cueAt);
             yield return WaitUntilAppearance(cueAt);
             // 입장 직후 달려들어 표시를 밟았다면 새 위치에도 다시 예고한다.
             while (game.IsPlaying && IsNearPlayer(site.position, 3))
             {
-                var otherSites = reservedSpawnPositions.Where((_, i) => i != index);
-                if (site.marker != null && FindSpawnPosition(site.marker, otherSites, true, out Vector3 alternate))
+                if (site.marker != null && FindSpawnPosition(site.marker, OtherReservedSites(index), WaveCount > 1 ? 10 : 5.5f, out Vector3 alternate))
                 {
                     site.position = reservedSpawnPositions[index] = alternate;
                     cueAt = Time.time;
-                    EnemyArrivalEffect.Play(alternate, arrivalEffects, material, game.ArrivalCue, role, cueAt);
+                    if (cue != null) Destroy(cue.gameObject);
+                    cue = EnemyArrivalEffect.Play(alternate, arrivalEffects, material, game.ArrivalCue, role, cueAt);
                     yield return WaitUntilAppearance(cueAt);
                 }
                 else yield return new WaitForSeconds(.1f);
@@ -168,6 +176,7 @@ namespace FPSGame
             if (!game.IsPlaying) yield break;
             SpawnEnemy(site, index);
             pendingSpawns--;
+            Spawning = pendingSpawns > 0;
         }
 
         IEnumerator WaitUntilAppearance(float cueAt)
@@ -195,19 +204,20 @@ namespace FPSGame
             if (tactical)
             {
                 var role = site.marker.role;
-                float health = role == EnemyRole.Rifleman ? 50 : role == EnemyRole.Sniper ? 40 : 35;
-                enemy.ConfigureDungeon(health * (1 + (game.Rank - 1) * .12f));
+                float health = role == EnemyRole.Shield ? 60 : role == EnemyRole.Rifleman ? 50 : role == EnemyRole.Sniper ? 40 : 35;
+                if (role == EnemyRole.Shield) enemy.BuildShield(game.generator.palette);
+                enemy.ConfigureDungeon(health * ExpeditionBalance.EnemyHealth(game.Depth) * (EliteReward ? 1.22f : 1));
                 enemy.ConfigureTactics(role, transform.position, roomSize, site.marker.positions);
             }
-            else enemy.ConfigureDungeon((site.heavy ? 100 : 40) * (1 + (game.Rank - 1) * .15f));
-            enemy.SetEncounter(this, 1 + (game.Rank - 1) * .1f);
+            else enemy.ConfigureDungeon((site.heavy ? 100 : 40) * ExpeditionBalance.EnemyHealth(game.Depth));
+            enemy.SetEncounter(this, ExpeditionBalance.EnemyDamage(game.Depth));
             enemy.SetSimulationActive(SimulationActive);
             enemy.Died += EnemyDied;
             enemies.Add(enemy);
             residentCache = enemies.ToArray();
         }
 
-        bool FindSpawnPosition(TacticalSpawn marker, IEnumerable<Vector3> occupied, bool avoidPlayer, out Vector3 position)
+        bool FindSpawnPosition(TacticalSpawn marker, IEnumerable<Vector3> occupied, float distanceFromPlayer, out Vector3 position)
         {
             // 어느 문으로 들어와도 적이 붙어 있지 않게 모든 입구에서 거리 확보
             var candidates = new List<Vector3> { marker.transform.position };
@@ -220,9 +230,8 @@ namespace FPSGame
             {
                 if (!NavMesh.SamplePosition(desired, out var at, .8f, NavMesh.AllAreas) || Mathf.Abs(at.position.y - marker.transform.position.y) > .4f) continue;
                 if (entrances.Any(e => HorizontalDistance(at.position, e.position) < 9)
-                    || (roomIndex == 0 && game.dungeonSpawn != null && HorizontalDistance(at.position, game.dungeonSpawn.position) < 9)
                     || occupied.Any(p => Vector3.Distance(p, at.position) < 2)
-                    || (avoidPlayer && IsNearPlayer(at.position, 5.5f))) continue;
+                    || (distanceFromPlayer > 0 && IsNearPlayer(at.position, distanceFromPlayer))) continue;
                 if (Physics.CheckCapsule(at.position + Vector3.up * .5f, at.position + Vector3.up * 1.6f, .4f, 1, QueryTriggerInteraction.Ignore)) continue;
                 position = at.position;
                 return true;
@@ -277,7 +286,9 @@ namespace FPSGame
             attacks.Remove(enemy);
             if (!enemies.Remove(enemy)) return;
             residentCache = enemies.ToArray();
-            if (AliveCount == 0) CompleteCombat();
+            if (AliveCount > 0) return;
+            if (WaveNumber < WaveCount) StartNextWave(1.35f);
+            else CompleteCombat();
         }
 
         void CompleteCombat()

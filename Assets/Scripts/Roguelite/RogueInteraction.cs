@@ -17,7 +17,7 @@ namespace FPSGame
             if (game.State == ExpeditionState.Dead)
             {
                 if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame) game.ui.CancelPanel();
-                if (keyboard != null && (keyboard.rKey.wasPressedThisFrame || keyboard.enterKey.wasPressedThisFrame)) game.ReturnToHub(false);
+                if (keyboard != null && (keyboard.rKey.wasPressedThisFrame || keyboard.enterKey.wasPressedThisFrame)) game.ReturnToHub();
                 return;
             }
             if (keyboard != null && keyboard.escapeKey.wasPressedThisFrame)
@@ -40,7 +40,10 @@ namespace FPSGame
                 Target = item;
                 nearest = distance;
             }
-            game.ui.SetPrompt(Target != null ? "[ E ]  " + Target.prompt : "");
+            string prompt = Target != null ? "[ E ]  " + Target.prompt : "";
+            if (Target != null && Target.kind == InteractionKind.DungeonEntrance)
+                prompt = "[ E ]  탐험 깊이 선택";
+            game.ui.SetPrompt(prompt);
             if (Target != null && keyboard != null && keyboard.eKey.wasPressedThisFrame) Target.Use();
         }
     }

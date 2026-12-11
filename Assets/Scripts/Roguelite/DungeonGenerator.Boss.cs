@@ -13,6 +13,7 @@ namespace FPSGame
 
         DungeonRoom BuildBossRoom(DungeonNode node)
         {
+            if (node.foundry) return BuildFoundryRoom(node);
             var root = new GameObject(node.index + " " + node.Title);
             root.transform.SetParent(BossGeometry.transform); root.transform.position = Center(node);
             var room = root.AddComponent<DungeonRoom>();
@@ -23,7 +24,8 @@ namespace FPSGame
             // 바닥은 정사각형. 장식과 출입구만 전실을 바라보도록 회전
             Vector3 At(float x, float y, float z) => Center(node) + rotation * new Vector3(x, y, z);
             Floor(Center(node), 80, 80, root.transform);
-            Cube("Arena Ceiling", At(0, 14.15f, 0), new Vector3(81, .3f, 81), palette.stone, root.transform).layer = 2;
+            if (Region == DungeonRegion.Ruins)
+                Cube("Arena Ceiling", At(0, 14.15f, 0), new Vector3(81, .3f, 81), palette.stone, root.transform).layer = 2;
             var walls = new GameObject("Arena Walls").transform; walls.SetParent(root.transform); walls.position = Center(node); walls.rotation = rotation;
             // 로컬 좌표로 벽을 만들고 회전. 문 앞 12m와 중앙은 비워 둠
             void Block(string name, Vector3 p, Vector3 size)
@@ -67,6 +69,8 @@ namespace FPSGame
             room.entrances = new[] { Marker("Arena Entrance", At(0, .05f, -36), root.transform) };
             Boss = root.AddComponent<BossEncounter>(); room.bossEncounter = Boss;
             Boss.generator = this; Boss.room = room; Boss.kind = (BossKind)Layout.bossKind; Boss.facing = rotation;
+            if (Boss.UsesExpansionActor) DressExpansionArena(walls, fill);
+            DressRegionRoom(room, fill);
             Boss.stageSpawn = Marker("Hidden Boss Spawn", At(0, .05f, 46), root.transform);
             Boss.fightStart = Marker("Boss Fight Start", At(0, .05f, 17), root.transform);
             Boss.playerStart = Marker("Player Arena Start", At(0, .06f, -17), root.transform);
@@ -77,7 +81,6 @@ namespace FPSGame
             // 전실에서 E를 눌렀을 때만 보스가 생성됨
             var ante = Layout.nodes[node.neighbors[0]];
             BuildBossPedestal(Center(ante) + rotation * new Vector3(0, 0, 4.15f), rotation, BossGeometry.transform);
-            Supply(Center(ante) + rotation * new Vector3(-4, .7f, 0), BossGeometry.transform);
             return room;
         }
 
@@ -94,6 +97,7 @@ namespace FPSGame
             BossSurface = BossGeometry.AddComponent<NavMeshSurface>(); BossSurface.agentTypeID = palette.bossAgentTypeID;
             BossSurface.collectObjects = CollectObjects.Children; BossSurface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
             BossSurface.layerMask = 1; BossSurface.overrideVoxelSize = true; BossSurface.voxelSize = .2f; BossSurface.BuildNavMesh();
+            if (Boss.HasOpenArena || Boss.UsesExpansionActor) return;
             var filter = new NavMeshQueryFilter { agentTypeID = palette.bossAgentTypeID, areaMask = NavMesh.AllAreas };
             var path = new NavMeshPath();
             if (!NavMesh.CalculatePath(Boss.stageSpawn.position, Boss.fightStart.position, filter, path) || path.status != NavMeshPathStatus.PathComplete)

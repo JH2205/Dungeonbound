@@ -6,22 +6,168 @@ using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
 using UnityEngine.SceneManagement;
+using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 public partial class AdvancedDungeonTestRunner
 {
-    IEnumerator PrepareBossArena(int seed)
+    IEnumerator PrepareBossArena(int seed, BossKind? selected = null)
     {
-        Game.ReturnToHub(false); Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
+        Game.ReturnToHub();
+        Game.SeedOverride = seed;
+        Game.BossOverride = selected;
+        Game.BeginExpedition();
+        yield return WaitGenerated();
+        Game.BossOverride = null;
+        Check(Game.IsPlaying, "The arena test generated a playable expedition");
+        yield return ReachBossArena();
+    }
+
+    IEnumerator ReachBossArena()
+    {
+        yield return Enter(0);
+        Freeze();
         var graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray(); Kill();
-        foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 2).Skip(1)) { yield return Enter(next); Kill(); }
+        foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 2).Skip(1))
+        {
+            yield return Enter(next);
+            yield return ClearTestRoom(Game.rooms[next]);
+        }
         yield return new WaitForSecondsRealtime(.2f);
+    }
+
+    PickupItem CheckAntechamberCrate(DungeonRoom room)
+    {
+        var crate = room.GetComponentsInChildren<PickupItem>().Single();
+        var trigger = crate.GetComponent<BoxCollider>();
+        Check(!room.Started && crate.type == PickupItem.PickupType.Supply && crate.lifetime == 0
+            && crate.bobbingAmount == 0 && crate.rotationSpeed == 0 && trigger.isTrigger
+            && crate.GetComponentInChildren<TMPro.TextMeshPro>().text == "보급",
+            "The labelled, stationary crate is already present before the antechamber is visited and does not expire");
+        return crate;
+    }
+
+    IEnumerator TestAntechamberSupply()
+    {
+        Game.SeedOverride = 101;
+        Game.DepthOverride = 3;
+        Game.BeginExpedition();
+        yield return WaitGenerated();
+        var antechamber = Game.rooms[^2];
+        var crate = CheckAntechamberCrate(antechamber);
+        yield return Enter(0);
+        Freeze();
+        var rifleman = Game.rooms[0].Residents.First(enemy => enemy.role == EnemyRole.Rifleman);
+        Check(Game.Depth == 3 && Game.rooms[0].Residents.Length == 4 && Mathf.Abs(rifleman.maxHealth - 50 * ExpeditionBalance.EnemyHealth(3)) < .1f,
+            "Depth three fields another entry guard and scales the rifleman's health");
+        yield return ReachBossArena();
+        Check(antechamber.Started && antechamber.GetComponentsInChildren<PickupItem>().Single() == crate,
+            "Entering the antechamber does not pop in an extra pickup");
+
+        var player = Game.player;
+        var weapon = Game.weapons.GetCurrentWeapon();
+        Move(antechamber.transform.position + Vector3.up * .06f);
+        yield return new WaitForSecondsRealtime(.15f);
+        Keys(Key.LeftAlt);
+        yield return new WaitForSecondsRealtime(.13f);
+        Keys();
+        var slide = Game.Sound.Clip(DungeonSound.Dodge);
+        Check(player.IsDodging && slide.length <= player.dodgeDuration && slide.length > .2f
+            && Mathf.Abs(player.CurrentStamina - (player.maxStamina - player.dodgeStaminaCost)) < .5f,
+            "A real slide still uses its normal stamina and the replacement cue fits the movement");
+
+        player.TakeDamage(30);
+        weapon.currentReserve = 0;
+        float health = player.currentHealth;
+        float stamina = player.CurrentStamina;
+        int expectedAmmo = Mathf.RoundToInt(weapon.maxReserveAmmo * crate.ammoValue);
+        player.ResetForExpedition(crate.transform.position + Vector3.up * .06f, 0, false);
+        yield return new WaitForSecondsRealtime(.16f);
+        Check(crate == null && Mathf.Abs(player.currentHealth - health - 15) < .1f
+            && Mathf.Abs(player.CurrentStamina - stamina - 35) < .5f && weapon.currentReserve == expectedAmmo,
+            "Touching the crate restores health, reserve ammo and stamina once");
+        Game.EnterRoom(antechamber.roomIndex);
+        Check(antechamber.GetComponentsInChildren<PickupItem>().Length == 0,
+            "An empty supply spot stays empty on the same expedition");
+        Game.ReturnToHub();
+    }
+
+    IEnumerator OpenDepthMenu()
+    {
+        var entrance = RogueInteractable.All.Single(item => item.kind == InteractionKind.DungeonEntrance);
+        Move(entrance.transform.position - entrance.transform.forward * 3 + Vector3.up * .06f, entrance.transform.eulerAngles.y);
+        yield return new WaitForSecondsRealtime(.18f);
+        Keys(Key.E); yield return new WaitForSecondsRealtime(.13f); Keys(); yield return null;
+        Check(Game.State == ExpeditionState.Hub && Game.ui.OpenPanel == "depth" && Game.OverlayOpen,
+            "E at the hub entrance opens the depth selection menu before generating a dungeon");
+    }
+
+    Button[] DepthMenuButtons() => GameObject.Find("Depth Choices").GetComponentsInChildren<Button>();
+
+    IEnumerator TestDepthSelection()
+    {
+        yield return OpenDepthMenu();
+        var buttons = DepthMenuButtons();
+        Check(buttons.Length == 10 && buttons[0].interactable && buttons.Skip(1).All(button => !button.interactable),
+            "A fresh save shows ten depths with only depth one selectable");
+        Capture("depth-selection-initial", 1280, 720);
+        buttons[1].onClick.Invoke();
+        Check(!Game.Generating && Game.State == ExpeditionState.Hub, "A direct call for a locked depth cannot start the expedition");
+        Keys(Key.Escape); yield return new WaitForSecondsRealtime(.13f); Keys(); yield return null;
+        Check(!Game.OverlayOpen && !Game.Generating, "Escape closes depth selection and keeps the player in the hub");
+        yield return OpenDepthMenu();
+
+        Game.SeedOverride = 101;
+        DepthMenuButtons()[0].onClick.Invoke();
+        yield return WaitGenerated();
+        Check(Game.IsPlaying && Game.Depth == 1 && Game.generator.Boss.kind == BossKind.Mimic,
+            "Choosing depth one starts a new run with its fixed Mimic boss");
+        yield return ReachBossArena();
+        Check(Game.UnlockedDepth == 1 && ProgressionSave.Load().highestClearedDepth == 0,
+            "Clearing ordinary rooms does not unlock the next depth");
+        var boss = Game.generator.Boss;
+        boss.BeginIntro(); boss.CompleteIntro();
+        Check(boss.State == BossEncounterState.Fighting && Game.UnlockedDepth == 1, "Entering the boss fight alone unlocks no depth");
+        boss.Health.TakeDamage(100000);
+        yield return null; yield return null;
+        Check(Game.UnlockedDepth == 2 && ProgressionSave.Load().highestClearedDepth == 1,
+            "Defeating the boss saves the next unlocked depth before using the return portal");
+        float limit = Time.realtimeSinceStartup + 5;
+        while (!Game.CanChooseExit && Time.realtimeSinceStartup < limit) yield return null;
+        Game.BankGoldAndReturnToHub();
+        yield return null;
+
+        yield return OpenDepthMenu();
+        buttons = DepthMenuButtons();
+        Check(buttons.Take(2).All(button => button.interactable) && buttons.Skip(2).All(button => !button.interactable),
+            "Returning to the hub offers the cleared and newly unlocked depths");
+        Capture("depth-selection-unlocked", 1024, 768);
+        Game.SeedOverride = 773;
+        buttons[1].onClick.Invoke();
+        yield return WaitGenerated();
+        Check(Game.IsPlaying && Game.Depth == 2 && Game.generator.Boss.kind == BossKind.Enforcer
+            && Game.RunGold == 0 && Game.ActiveRelic == ExpeditionReward.None,
+            "Starting directly at depth two creates a fresh run with the fixed Enforcer");
+        Game.player.TakeDamage(100000);
+        Check(Game.State == ExpeditionState.Dead && Game.UnlockedDepth == 2,
+            "Dying before the depth-two clear preserves the unlocked depth without opening depth three");
+        Game.ReturnToHub();
+        SceneManager.LoadScene("HubDungeon");
+        yield return new WaitForSecondsRealtime(.85f);
+        Pair();
+        yield return OpenDepthMenu();
+        buttons = DepthMenuButtons();
+        Check(Game.UnlockedDepth == 2 && buttons[1].interactable && !buttons[2].interactable,
+            "Reloading the game restores the available depths from the save file");
+        Game.ui.CancelPanel();
+        Check(Game.ResetProgress() && Game.UnlockedDepth == 1 && ProgressionSave.Load().highestClearedDepth == 0,
+            "Starting a new game resets the depth unlocks");
     }
 
     IEnumerator PrepareBoss(BossKind kind, int seed = 101)
     {
-        yield return PrepareBossArena(seed);
-        Game.generator.Boss.kind = kind;
+        yield return PrepareBossArena(seed, kind);
+        Check(Game.generator.Boss.kind == kind, "The seeded expedition selects its matching arena and boss: " + kind);
     }
     IEnumerator TestBossEdition()
     {
@@ -33,16 +179,16 @@ public partial class AdvancedDungeonTestRunner
         Check(JsonUtility.FromJson<ProgressionData>(System.IO.File.ReadAllText(ProgressionSave.FilePath + ".bak")).gold == goldBeforeLock, "Atomic save retry retains the previous balance as its backup");
         for (int seed = 1; seed <= 400; seed++)
         {
-            var layout = DungeonLayout.Create(seed); var boss = layout.nodes.Last(); var c = boss.worldCenter;
+            int depth = (seed - 1) % DungeonLayout.MaxDepth + 1;
+            var layout = DungeonLayout.Create(seed, depth); var boss = layout.nodes.Last(); var c = boss.worldCenter;
             foreach (var node in layout.nodes.Take(layout.nodes.Length - 1))
             {
                 Vector2 normal = (Vector2)node.cell * DungeonLayout.CellSize;
-                if (Mathf.Abs(c.x-normal.x) < 40+node.Size.x/2+7.9f && Mathf.Abs(c.y-normal.y) < 40+node.Size.y/2+7.9f) throw new Exception("Boss arena overlaps at seed " + seed);
+                if (Mathf.Abs(c.x-normal.x) < boss.Size.x/2+node.Size.x/2+7.9f && Mathf.Abs(c.y-normal.y) < boss.Size.y/2+node.Size.y/2+7.9f) throw new Exception("Boss arena overlaps at seed " + seed);
             }
-            if (layout.bossKind != DungeonLayout.Create(seed).bossKind) throw new Exception("Nondeterministic boss selection");
+            if (layout.bossKind != (int)DungeonLayout.BossAtDepth(depth)) throw new Exception("Arena assigned to the wrong depth");
         }
-        Check(true, "400 seeds keep the 80m arena outside every normal room and select a repeatable boss");
-        Check(Enumerable.Range(1,400).Select(s => DungeonLayout.Create(s).bossKind).Distinct().Count() == 3, "All three boss types are selected across seeded expeditions");
+        Check(true, "400 seeds across all ten depths keep each fixed boss arena outside all normal rooms");
         yield return PrepareBoss(BossKind.Enforcer);
         var encounter = Game.generator.Boss;
         Check(encounter.Actor == null && encounter.SpawnCount == 0 && encounter.stageGate.activeSelf && encounter.innerSeal.activeSelf, "No boss is preplaced before the entrance cinematic");
@@ -61,7 +207,8 @@ public partial class AdvancedDungeonTestRunner
         var renderer = Game.weapons.GetCurrentWeapon().GetComponentsInChildren<Renderer>().First(r => r.enabled);
         Keys(Key.E); yield return new WaitForSecondsRealtime(.3f); Keys();
         Check(Game.CinematicActive && Time.timeScale == 1 && !Game.CanShoot && !renderer.enabled, "Cinematic input lock runs independently of pause and hides the first-person gun");
-        Check(Game.Sound.Soundscape == DungeonSoundscape.Boss, "The boss entrance switches to the combat background track");
+        Check(Game.Sound.Soundscape == DungeonSoundscape.Boss && PlayingTrack(DungeonSound.BossLoop) != null,
+            "The boss entrance switches to the ordinary combat background track");
         Game.player.TakeDamage(100); Keys(Key.W, Key.LeftShift, Key.LeftAlt); Mouse(true); yield return new WaitForSecondsRealtime(.2f); Keys(); Mouse(false);
         Check(Game.player.currentHealth == hp && Mathf.Abs(Game.player.CurrentStamina - stamina) < .01f, "Cinematic blocks incoming damage, running and dodge stamina costs");
         Game.ui.ShowPause(); float elapsed = encounter.IntroElapsed; yield return new WaitForSecondsRealtime(.4f);
@@ -73,6 +220,7 @@ public partial class AdvancedDungeonTestRunner
         encounter.Health.TakeDamage(100); Check(encounter.Health.Current == encounter.Health.Maximum, "Boss cannot be damaged during entrance");
         yield return new WaitForSecondsRealtime(2.05f);
         Check(Vector3.Distance(encounter.Actor.transform.position, encounter.stageSpawn.position) > 8, "The boss actually walks out of the opened gate during the entrance");
+        CheckBossWeaponGrip(encounter.Actor, "during the entrance walk");
         Check(encounter.NameReveal > .9f && encounter.revealLights.All(l => l.intensity > 5), "The stage lighting and boss title rise with the reveal");
         Capture("boss-enforcer-intro");
         float limit = Time.realtimeSinceStartup + 6;
@@ -80,7 +228,13 @@ public partial class AdvancedDungeonTestRunner
         Check(encounter.State == BossEncounterState.Fighting && encounter.SpawnCount == 1 && !Game.CinematicActive && encounter.Health.Vulnerable, "Natural cinematic completion starts one vulnerable boss and releases player control");
         Check(Vector3.Distance(cam.transform.localPosition,local) < .03f && Quaternion.Angle(cam.transform.localRotation,rotation) < .5f && Mathf.Abs(cam.fieldOfView-fov)<.1f && renderer.enabled, "Camera position, orientation, FOV and the original gun rendering return after the cinematic");
         Check(Vector3.Dot(cam.transform.forward, encounter.facing * Vector3.forward) > .99f, "Restored gameplay view faces the boss rather than the sealed entrance");
-        yield return null; Capture("boss-enforcer-fight");
+        yield return null;
+        var mapPlot = GameObject.Find("Roguelite HUD").transform.Find("Dungeon Map/Map Plot");
+        var bossMarker = (RectTransform)mapPlot.Find("Map Geometry/Map Room " + encounter.room.roomIndex);
+        var playerDot = (RectTransform)mapPlot.Find("Map Player");
+        Check(playerDot.gameObject.activeInHierarchy && bossMarker.rect.Contains(playerDot.anchoredPosition - bossMarker.anchoredPosition),
+            "The red dot follows the actual arena position into the single boss map tile after the cinematic");
+        Capture("boss-enforcer-fight");
         Game.player.maxHealth = 10000; Game.player.currentHealth = 10000;
         float damageBefore = encounter.Health.Current;
         foreach (var weapon in Game.weapons.weapons)
@@ -93,12 +247,20 @@ public partial class AdvancedDungeonTestRunner
             Check(encounter.Health.Current < individual, "Actual gun slot " + Array.IndexOf(Game.weapons.weapons, weapon) + " damages the boss");
         }
         Check(encounter.Health.Current < damageBefore - 100, "All four existing guns damage the boss through the shared damage contract");
+        Check(Game.Sound.GetComponentsInChildren<AudioSource>().Any(source => source.spatialBlend == 1
+            && source.clip == Game.Sound.Clip(DungeonSound.Armor)
+            && Vector3.Distance(source.transform.position, encounter.Actor.transform.position) < 4),
+            "Hitting a boss plays a separate heavy armor impact at its position");
         encounter.Health.TakeDamage(encounter.Health.Maximum * .65f);
         Check(encounter.Actor.PhaseTwo && Object.FindObjectsByType<PickupItem>(FindObjectsSortMode.None).Count(p => p.transform.IsChildOf(encounter.transform)) == 2, "Boss enters phase two and each 70/35-percent supply threshold fires once");
         int balance = Game.Progress.gold;
+        int carried = Game.RunGold;
         encounter.Health.TakeDamage(100000); yield return null; yield return null;
-        Check(encounter.State == BossEncounterState.Victory && Game.Progress.gold == balance + 200 && Game.rooms.Last().Cleared, "Boss defeat pays exactly 200 gold as the victory animation starts");
-        yield return null; Check(Game.Progress.gold == balance + 200 && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0, "Victory cannot pay twice and clears pooled hazards");
+        int reward = ExpeditionBalance.BossGold(Game.Depth);
+        Check(encounter.State == BossEncounterState.Victory && Game.Progress.gold == balance && Game.RunGold == carried + reward
+            && Game.rooms.Last().Cleared, "Boss defeat adds the reward to the run while leaving banked gold alone");
+        yield return null; Check(Game.RunGold == carried + reward && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0,
+            "Victory cannot pay twice and clears pooled hazards");
         Game.player.maxHealth = 100;
 
         foreach (BossKind kind in new[] { BossKind.Enforcer, BossKind.Marksman, BossKind.Bombardier })
@@ -125,6 +287,8 @@ public partial class AdvancedDungeonTestRunner
             Check(encounter.Actor.FirstWarningTime >= .4f && encounter.Actor.FirstWarningTime < 1.45f, kind + " quickly starts a telegraph after a distinct grace period");
             Check(encounter.Actor.AttacksCompleted >= 3 && danger && reposition && patterns.Count >= 3, kind + " cycles distinct telegraphed attacks while physically repositioning");
             Check(peakShots <= 40 && peakZones <= 3 && encounter.transform.GetComponentsInChildren<LineRenderer>(true).Length <= 5, kind + " keeps attacks within fixed pool and danger-zone limits");
+            CheckBossWeaponGrip(encounter.Actor, "in combat");
+            CaptureBossWeaponGrip(encounter.Actor);
             Capture("boss-" + kind.ToString().ToLowerInvariant() + "-combat");
             var signature = kind == BossKind.Enforcer ? BossPattern.CrushCombo : kind == BossKind.Marksman ? BossPattern.DoubleSnipe : BossPattern.TwinShockwave;
             encounter.Health.TakeDamage(encounter.Health.Maximum * .55f);
@@ -137,8 +301,11 @@ public partial class AdvancedDungeonTestRunner
             Check(encounter.Actor.AttacksCompleted > completed, kind + " completes its second-phase sequence");
             if (kind == BossKind.Enforcer)
                 Check(Vector3.Distance(signatureStart, encounter.Actor.transform.position) > 3, "The Enforcer travels along its previewed charge path during the combo");
-            Game.player.maxHealth = 100; Game.ReturnToHub(false); yield return null;
+            var battleWorld = Game.generator.World;
+            Game.player.maxHealth = 100; Game.ReturnToHub();
             Check(!Game.CinematicActive && encounter.Actor == null && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0, kind + " cleans up actors and hazards on return to hub");
+            yield return null;
+            Check(battleWorld == null, kind + " leaves no active arena after leaving the fight");
         }
 
         yield return PrepareBoss(BossKind.Marksman);
@@ -177,17 +344,19 @@ public partial class AdvancedDungeonTestRunner
         before = Game.player.currentHealth; encounter.Pool.Danger(ground, 3, .25f, 18, encounter.Pool.NextAttack(), true); yield return new WaitForSecondsRealtime(.3f);
         Check(Game.player.currentHealth == before, "Real Rigidbody jumping clears the low shockwave collision band");
         balance = Game.Progress.gold; encounter.Health.TakeDamage(100000); Game.player.TakeDamage(100000); yield return null; yield return null;
-        Check(encounter.State == BossEncounterState.Failed && Game.State == ExpeditionState.Dead && Game.Progress.gold == balance && !Game.returnPortal.activeSelf, "Same-frame player and boss death resolves as failure without a victory payout");
-        Game.ReturnToHub(false);
+        Check(encounter.State == BossEncounterState.Failed && Game.State == ExpeditionState.Dead && Game.Progress.gold == balance
+            && Game.RunGold == 0 && !Game.returnPortal.activeSelf, "Same-frame player and boss death resolves as failure without a victory payout");
+        Game.ReturnToHub();
         yield return PrepareBoss(BossKind.Bombardier);
         encounter = Game.generator.Boss; encounter.BeginIntro(); yield return new WaitForSecondsRealtime(1);
-        Game.ReturnToHub(false); yield return null;
+        Game.ReturnToHub(); yield return null;
         Check(!Game.CinematicActive && Game.State == ExpeditionState.Hub && encounter.Actor == null && Time.timeScale == 1 && Game.weapons.GetCurrentWeapon().GetComponentsInChildren<Renderer>().Any(r => r.enabled), "Returning to hub during a cinematic restores camera, gun, time and control");
         Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
-        yield return TestBossRotationAtDepthOne();
+        yield return TestFixedBossAtDepthOne();
+        yield return TestTenBossExpedition();
     }
 
-    IEnumerator TestBossRotationAtDepthOne()
+    IEnumerator TestFixedBossAtDepthOne()
     {
         var randomState = UnityEngine.Random.state;
         UnityEngine.Random.InitState(2205);
@@ -197,43 +366,74 @@ public partial class AdvancedDungeonTestRunner
             var abandoned = Game.generator.Boss;
             abandoned.BeginIntro();
             yield return new WaitForSecondsRealtime(.1f);
-            Game.ReturnToHub(false);
+            Game.ReturnToHub();
             Check(Game.Progress.seenBosses == 0 && ProgressionSave.Load().seenBosses == 0,
-                "Leaving the entrance cinematic before combat does not consume a boss in the rotation");
+                "Leaving the entrance cinematic before combat leaves the encounter history empty");
 
-            var bosses = new System.Collections.Generic.List<BossKind>();
-            for (int run = 0; run < 4; run++)
+            var seeds = new System.Collections.Generic.HashSet<int>();
+            for (int run = 0; run < 3; run++)
             {
-                yield return PrepareBossArena(0);
+                yield return PrepareBossArena(0, run == 1 ? BossKind.Enforcer : null);
+                seeds.Add(Game.CurrentSeed);
                 var encounter = Game.generator.Boss;
-                Check(Game.Rank == 1 && Game.Progress.completedRuns == 0 && encounter.CanEnter,
-                    "Ordinary expedition " + (run + 1) + " reaches its boss at depth one without needing an earlier victory");
+                Check(Game.Depth == 1 && Game.Progress.completedRuns == 0 && encounter.CanEnter && encounter.kind == BossKind.Mimic,
+                    "Ordinary expedition " + (run + 1) + " always reaches the Mimic at depth one");
                 encounter.BeginIntro();
                 encounter.CompleteIntro();
                 Check(encounter.State == BossEncounterState.Fighting && encounter.SpawnCount == 1,
                     "Ordinary expedition " + (run + 1) + " starts its chosen boss without a test override");
-                bosses.Add(encounter.kind);
-                Game.ReturnToHub(false);
+                Game.ReturnToHub();
 
                 if (run == 0)
                 {
-                    int expected = 1 << (int)bosses[0];
+                    int expected = DungeonLayout.BossBit(BossKind.Mimic);
                     SceneManager.LoadScene("HubDungeon");
                     yield return new WaitForSecondsRealtime(.85f);
                     Pair();
                     Check(Game.Progress.seenBosses == expected && Game.Progress.lastBoss == expected,
-                        "Boss rotation survives scene reload even when the player has not won a run");
+                        "The recorded Mimic encounter survives scene reload even without a victory");
                 }
             }
-            Check(bosses.Take(3).Distinct().Count() == DungeonLayout.BossKindCount,
-                "The first three actual fights at depth one include all three bosses: " + string.Join(", ", bosses.Take(3)));
-            Check(bosses[2] != bosses[3], "A fresh boss rotation begins without repeating the last encounter");
+            Check(seeds.Count == 3, "Depth-one retries use different map seeds with the same boss");
             Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
             Check(Game.Progress.seenBosses == 0 && ProgressionSave.Load().lastBoss == 0,
                 "Starting a new game clears the boss encounter history");
         }
         finally { UnityEngine.Random.state = randomState; }
     }
+    void CheckBossWeaponGrip(BossBrain boss, string moment)
+    {
+        var weapon = boss.weapon;
+        var grip = weapon.transform.parent;
+        var gun = weapon.transform.Find("AssetGun").gameObject;
+        var vertices = RogueWeaponAssets.Vertices(gun, weapon.transform);
+        var handle = weapon.transform.InverseTransformPoint(grip.position);
+        Check(grip.parent.name == "handslot.r" && Vector3.Distance(grip.position, grip.parent.position) < .001f
+            && vertices.Min(vertex => Vector3.Distance(vertex, handle)) < .04f,
+            boss.Encounter.kind + " keeps the model's handle at the right hand " + moment);
+        Vector3 tip = RogueWeaponAssets.TipAlong(gun, weapon.transform, Vector3.forward);
+        Check(Vector3.Distance(weapon.muzzlePoint.position, weapon.transform.TransformPoint(tip)) < .02f
+            && weapon.muzzleFlashLight.transform.IsChildOf(weapon.muzzlePoint),
+            boss.Encounter.kind + " keeps its muzzle and flash on the barrel " + moment);
+    }
+
+    void CaptureBossWeaponGrip(BossBrain boss)
+    {
+        var camera = Game.player.playerCamera;
+        var position = camera.position;
+        var rotation = camera.rotation;
+        var lens = camera.GetComponent<Camera>();
+        float fov = lens.fieldOfView;
+        var actor = boss.transform;
+        Vector3 view = actor.position + actor.right * 3.2f + actor.forward * 4.6f + Vector3.up * 2.05f;
+        Vector3 focus = actor.position + Vector3.up * 1.65f;
+        camera.SetPositionAndRotation(view, Quaternion.LookRotation(focus - view));
+        lens.fieldOfView = 41;
+        Capture("boss-grip-" + boss.Encounter.kind.ToString().ToLowerInvariant(), 960, 660);
+        camera.SetPositionAndRotation(position, rotation);
+        lens.fieldOfView = fov;
+    }
+
     readonly System.Collections.Generic.HashSet<string> bossCaptures = new System.Collections.Generic.HashSet<string>();
     void CaptureOnce(string kind, int pattern) { string key = kind + "-pattern-" + pattern; if (bossCaptures.Add(key)) Capture("boss-" + key); }
 }

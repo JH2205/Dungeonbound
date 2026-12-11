@@ -19,7 +19,7 @@ public static class BossEditionBuilder
         EditorUtility.SetDirty(palette);
         PlayerSettings.productName = "Dungeonbound"; PlayerSettings.bundleVersion = "1.4";
         AssetDatabase.SaveAssets(); EditorSceneManager.SaveScene(UnityEngine.SceneManagement.SceneManager.GetActiveScene(), RogueliteBuilder.ScenePath);
-        Directory.CreateDirectory("Validation"); File.WriteAllText("Validation/build-v1.4.txt", "v1.4: 80m boss arena, three random bosses, in-engine entrance cinematic, pooled attacks and persistent rewards.");
+        Directory.CreateDirectory("Validation"); File.WriteAllText("Validation/build-v1.4.txt", "v1.4: five rotating bosses, standard and dedicated arenas, in-engine entrance cinematic, pooled attacks and persistent rewards.");
         Debug.Log("BOSS_EDITION_BUILD_OK");
     }
     static GameObject Boss(GameObject source, string name, float scale)

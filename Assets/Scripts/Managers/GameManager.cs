@@ -121,7 +121,6 @@ namespace FPSGame
 
         public void TriggerHitmarker(bool weakPoint = false)
         {
-            DungeonAudio.Current?.Play(weakPoint ? DungeonSound.WeakHit : DungeonSound.Hit, weakPoint ? .55f : .28f);
             if (hitmarkerCanvasGroup != null)
             {
                 if (hitmarkerCanvasGroup.TryGetComponent<Graphic>(out var marker))
@@ -195,7 +194,7 @@ namespace FPSGame
         // 시간을 정상으로 돌리고 현재 씬을 다시 불러옴
         public void RestartGame()
         {
-            if (RogueliteGame.Instance != null) { RogueliteGame.Instance.ReturnToHub(false); return; }
+            if (RogueliteGame.Instance != null) { RogueliteGame.Instance.ReturnToHub(); return; }
             Time.timeScale = 1f;
             SceneManager.LoadScene(SceneManager.GetActiveScene().name);
         }

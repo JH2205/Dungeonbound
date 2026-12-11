@@ -930,7 +930,7 @@ GameObject:
   - component: {fileID: 109276037}
   - component: {fileID: 109276036}
   m_Layer: 0
-  m_Name: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 80 / 140 / 200\uACE8\uB4DC"
+  m_Name: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 280 / 520 / 780\uACE8\uB4DC"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -975,7 +975,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 80 / 140 / 200\uACE8\uB4DC"
+  m_text: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 280 / 520 / 780\uACE8\uB4DC"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -4268,7 +4268,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FPSGame.WeaponController
   damage: 90
-  fireRate: 1.5
+  fireRate: 0.95
   range: 200
   isPlayerWeapon: 1
   useProjectiles: 0
@@ -14872,7 +14872,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FPSGame.DungeonGenerator
   palette: {fileID: 11400000, guid: 9b0553f6c926ef349a05e0ee29be5aab, type: 2}
-  origin: {x: 300, y: 0, z: 100}
+  origin: {x: 1100, y: 0, z: 100}
 --- !u!1001 &1537602016
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -15059,9 +15059,9 @@ MonoBehaviour:
   dodgeDuration: 0.48
   dodgeRecovery: 0.7
   postureCameraSpeed: 14
-  maxStamina: 100
-  dodgeStaminaCost: 35
-  sprintStaminaPerSecond: 18
+  maxStamina: 120
+  dodgeStaminaCost: 22
+  sprintStaminaPerSecond: 15
   staminaRecoveryPerSecond: 20
   staminaRecoveryDelay: 1.3
   sprintResumeStamina: 20
@@ -16759,7 +16759,7 @@ MonoBehaviour:
   shotSound: {fileID: 8300000, guid: 0351394d39fe8f744ab713054782cb55, type: 3}
   hitSound: {fileID: 8300000, guid: 1591fd8f4f8817e4ea75060319a5d20a, type: 3}
   reloadSound: {fileID: 8300000, guid: 67803e8b924be6444b240a17626d6c0b, type: 3}
-  shotVolume: 1
+  shotVolume: 0.82
   hitVolume: 0.6
 --- !u!1001 &1687302838
 PrefabInstance:

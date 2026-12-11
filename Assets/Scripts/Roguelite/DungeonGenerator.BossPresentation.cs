@@ -4,6 +4,32 @@ namespace FPSGame
 {
     public partial class DungeonGenerator
     {
+        void BuildAntechamberSupply(DungeonRoom room, Vector2Int forward)
+        {
+            var rotation = Quaternion.LookRotation(new Vector3(forward.x, 0, forward.y));
+            Vector3 position = room.transform.position + rotation * new Vector3(-6.6f, 0, .9f);
+            var crate = Prop(palette.box, position, new Vector3(1.02f, .64f, .81f), rotation.eulerAngles.y, room.transform);
+            crate.name = "Antechamber Supplies";
+            var trigger = crate.AddComponent<BoxCollider>();
+            trigger.isTrigger = true;
+            trigger.center = Vector3.up * .42f;
+            trigger.size = new Vector3(1.22f, .84f, 1.04f);
+
+            var supply = crate.AddComponent<PickupItem>();
+            supply.type = PickupItem.PickupType.Supply;
+            supply.lifetime = 0;
+            supply.rotationSpeed = 0;
+            supply.bobbingAmount = 0;
+
+            var frame = crate.transform;
+            Detail(frame, "Supply Mark Horizontal", new Vector3(0, .656f, 0), new Vector3(.47f, .032f, .105f), palette.portal);
+            Detail(frame, "Supply Mark Vertical", new Vector3(0, .657f, 0), new Vector3(.105f, .032f, .47f), palette.portal);
+            var label = Sign("보급", position + Vector3.up * 1.14f, frame);
+            label.transform.rotation = rotation;
+            label.fontSize = 3.3f;
+            label.color = new Color(.59f, .92f, 1f);
+        }
+
         GameObject BuildBossGate(string name, Vector3 position, Quaternion rotation, float width, Transform parent)
         {
             var gate = new GameObject(name);

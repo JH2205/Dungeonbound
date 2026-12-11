@@ -29,9 +29,9 @@ namespace FPSGame
             _ => ""
         };
 
-        public static string Description(ExpeditionReward reward) => reward switch
+        public static string Description(ExpeditionReward reward, int depth) => reward switch
         {
-            ExpeditionReward.Gold => "60골드 획득 · 사망하거나 귀환해도 보존",
+            ExpeditionReward.Gold => ExpeditionBalance.ChestGold(depth) + "골드 획득 · 보스 포탈에서 정산",
             ExpeditionReward.Supply => "체력과 탄약을 즉시 모두 회복",
             ExpeditionReward.Damage => "이번 탐험 동안 공격력 +25%",
             ExpeditionReward.FastReload => "모든 무기의 장전 시간 30% 단축",

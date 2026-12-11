@@ -23,6 +23,7 @@ public static class AdvancedDungeonValidation
         Directory.CreateDirectory("Validation");
         Checks.Clear();
         var signatures = new HashSet<string>();
+        var shapes = new HashSet<DungeonShape>();
         for (int seed = 1; seed <= 400; seed++)
         {
             var plan = DungeonLayout.Create(seed); var nodes = plan.nodes; var links = nodes.Select(n => n.neighbors).ToArray();
@@ -32,6 +33,12 @@ public static class AdvancedDungeonValidation
             var route = DungeonLayout.Route(links, 0, nodes.Length - 1);
             if (!route.Any(i => nodes[i].template == RoomTemplate.Gallery) || !route.Any(i => nodes[i].template == RoomTemplate.WideHall)) throw new Exception("Main route lacks room variety " + seed);
             if (nodes.Count(n => n.template == RoomTemplate.Treasury) != 1 || nodes.Last().neighbors.Length != 1) throw new Exception("Invalid reward/exit " + seed);
+            if (nodes.Count(n => n.template == RoomTemplate.FungalCave) != 1
+                || nodes.Count(n => n.template == RoomTemplate.FloodedCrypt) != 1)
+                throw new Exception("Missing scenery rooms at seed " + seed);
+            if (route.Length > 5 && !route.Any(i => nodes[i].template == RoomTemplate.FungalCave || nodes[i].template == RoomTemplate.FloodedCrypt))
+                throw new Exception("Themed rooms both off a long route at seed " + seed);
+            shapes.Add(plan.shape);
             signatures.Add(plan.Signature);
         }
         Checks.Add("PASS: 400 seeds produce connected, non-overlapping cardinal room graphs");
@@ -39,6 +46,8 @@ public static class AdvancedDungeonValidation
         Checks.Add("PASS: Every main route includes a wide hall and a two-floor gallery");
         if (signatures.Count < 380) throw new Exception("Insufficient map variation");
         Checks.Add("PASS: At least 380 distinct maps occur across 400 seeds");
+        if (shapes.Count != 3) throw new Exception("Missing dungeon shape variation");
+        Checks.Add("PASS: All three dungeon layouts generate both themed rooms, with a themed room on any sufficiently long main route");
         ProgressionSave.PathOverride = Path.GetFullPath("Validation/test-progress.json");
         foreach (string suffix in new[] { "", ".bak", ".tmp" }) if (File.Exists(ProgressionSave.FilePath + suffix)) File.Delete(ProgressionSave.FilePath + suffix);
         EditorSceneManager.OpenScene(RogueliteBuilder.ScenePath);
@@ -117,6 +126,17 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     EnemyAI[] Enemies => AllEnemies.Where(e => e.Encounter == null || (Game.ActiveRoomIndex >= 0 && e.Encounter == Game.rooms[Game.ActiveRoomIndex])).ToArray();
     void Freeze() { foreach (var e in AllEnemies) { e.SetSimulationActive(true); e.enabled = false; var agent = e.GetComponent<NavMeshAgent>(); if (agent.isOnNavMesh) agent.isStopped = true; } }
     void Kill() { foreach (var e in Enemies) e.TakeDamage(10000); }
+    IEnumerator ClearTestRoom(DungeonRoom room)
+    {
+        if (!room.Started) yield return Enter(room.roomIndex);
+        while (!room.Cleared && room.CanFight)
+        {
+            yield return WaitForSpawns(room);
+            Freeze();
+            Check(room.Residents.Length > 0, "A combat round has enemies to defeat");
+            foreach (var enemy in room.Residents) enemy.TakeDamage(10000);
+        }
+    }
     IEnumerator WaitGenerated()
     {
         float limit = Time.realtimeSinceStartup + 45;
@@ -150,7 +170,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             room.Begin(Game);
             yield return WaitForSpawns(room);
             Freeze();
-            if (room.AliveCount != room.tacticalSpawns.Count(s => s.minimumRank <= Game.Rank)
+            if (room.AliveCount != room.tacticalSpawns.Count(s => s.minimumDepth <= Game.Depth)
                 || room.Residents.Any(e => room.entrances.Any(door => Vector2.Distance(
                     new Vector2(e.Anchor.x, e.Anchor.z), new Vector2(door.position.x, door.position.z)) < 8.99f)))
                 throw new Exception("Unsafe arrival position at seed " + Game.CurrentSeed + " room " + room.roomIndex);
@@ -198,10 +218,13 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Keys(Key.W, movement);
         float limit = Time.realtimeSinceStartup + 3;
         while (!room.Started && Time.realtimeSinceStartup < limit) yield return null;
-        bool fastEntry = movement == Key.LeftAlt ? Game.player.CurrentStamina < Game.player.maxStamina - 25 : Game.player.IsSprinting;
+        bool fastEntry = movement == Key.LeftAlt
+            ? Game.player.CurrentStamina < Game.player.maxStamina - Game.player.dodgeStaminaCost * .75f : Game.player.IsSprinting;
         Keys();
         Check(Game.ActiveRoomIndex == index && room.Spawning && room.Residents.Length == 0 && room.gates.All(gate => gate.activeSelf),
             "Crossing the doorway triggers arrival and locks the room before any enemy exists");
+        var notice = GameObject.Find("Roguelite HUD").transform.Find("Notification").GetComponent<TMPro.TextMeshProUGUI>();
+        Check(room.WaveCount > 1 || string.IsNullOrEmpty(notice.text), "Ordinary combat room entry does not display tactics text");
         float firstAttackDelay = room.FirstAttackAllowedAt - Time.time;
         Check(fastEntry && firstAttackDelay > 1.1f,
             "A real " + (movement == Key.LeftAlt ? "dodge" : "sprint") + " entry leaves the player time before the room's first possible attack"
@@ -264,24 +287,37 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Keys(Key.LeftShift); yield return new WaitForSecondsRealtime(.4f);
         Check(player.CurrentStamina > 99 && !player.IsSprinting, "Holding Shift while stationary does not consume stamina");
         Keys(Key.LeftShift, Key.W); yield return new WaitForSecondsRealtime(1);
-        Check(player.IsSprinting && body.linearVelocity.z > player.walkSpeed + 2 && player.CurrentStamina > 79 && player.CurrentStamina < 85, "Running through the Input System consumes stamina at its configured rate");
-        yield return new WaitForSecondsRealtime(5);
+        Check(player.IsSprinting && body.linearVelocity.z > player.walkSpeed + 2
+            && Mathf.Abs(player.CurrentStamina - (player.maxStamina - player.sprintStaminaPerSecond)) < 4, "Running through the Input System consumes stamina at its configured rate");
+        float exhaustionDeadline = Time.time + player.maxStamina / player.sprintStaminaPerSecond + 1;
+        while (player.CurrentStamina >= 1 && Time.time < exhaustionDeadline) yield return null;
+        yield return new WaitForSecondsRealtime(.15f);
         Check(player.CurrentStamina < 1 && !player.IsSprinting && body.linearVelocity.z <= player.walkSpeed + .3f, "Exhaustion drops running to walking without speed flicker");
         Keys(); yield return new WaitForSecondsRealtime(.45f);
         Check(player.CurrentStamina < 1, "Stamina does not regenerate immediately after exhaustion");
         yield return new WaitForSecondsRealtime(1.2f);
-        Check(player.CurrentStamina > 8 && player.CurrentStamina < 40, "Stamina recovers after its rest delay");
+        Check(player.CurrentStamina > 3 && player.CurrentStamina < 40, "Stamina recovers after its rest delay");
 
         Move(lane); yield return new WaitForSecondsRealtime(.2f);
+        Game.weapons.EquipImmediately(2);
+        var automatic = Game.weapons.GetCurrentWeapon();
+        automatic.ResetAmmo();
+        Mouse(true); yield return new WaitForSecondsRealtime(.1f);
+        int beforeDodge = automatic.currentClip;
         Keys(Key.W, Key.LeftAlt); yield return new WaitForSecondsRealtime(.1f);
-        Check(player.IsDodging && capsule.height < standingHeight - .7f && Mathf.Abs(player.CurrentStamina - 65) < .5f, "Alt starts a low directional dodge and consumes exactly 35 stamina");
-        var weapon = Game.weapons.GetCurrentWeapon(); int clip = weapon.currentClip;
-        Check(!weapon.Fire() && weapon.currentClip == clip, "The weapon cannot fire during an active dodge");
-        yield return new WaitForSecondsRealtime(.5f);
+        float afterDodge = player.maxStamina - player.dodgeStaminaCost;
+        Check(player.IsDodging && capsule.height < standingHeight - .7f && Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Alt starts a low directional dodge and consumes its configured stamina");
+        yield return new WaitForSecondsRealtime(.20f);
+        Check(player.IsDodging && beforeDodge < automatic.magazineSize && automatic.currentClip <= beforeDodge - 2,
+            "Holding fire before Alt continues firing multiple actual rounds during the dodge");
+        Mouse(false);
+        Game.weapons.EquipImmediately(0);
+        var weapon = Game.weapons.GetCurrentWeapon();
+        yield return new WaitForSecondsRealtime(.30f);
         Check(!player.IsDodging && player.transform.position.z - lane.z > 3.8f && player.transform.position.z - lane.z < 6.5f, "A dodge travels a short distance then returns to normal movement");
-        Check(Mathf.Abs(player.CurrentStamina - 65) < .5f, "Holding Alt does not automatically repeat dodge or spend more stamina");
+        Check(Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Holding Alt does not automatically repeat dodge or spend more stamina");
         Keys(); yield return new WaitForSecondsRealtime(.04f); Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.08f);
-        Check(!player.IsDodging && Mathf.Abs(player.CurrentStamina - 65) < .5f, "Recovery time blocks an immediate second dodge");
+        Check(!player.IsDodging && Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Recovery time blocks an immediate second dodge");
 
         Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.D, Key.LeftAlt); yield return new WaitForSecondsRealtime(.22f);
         Check(player.IsDodging && player.transform.position.x - lane.x > 1.8f && Mathf.Abs(player.transform.position.z - lane.z) < .2f, "Directional input makes dodge move sideways instead of always forward");
@@ -296,17 +332,24 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Object.Destroy(wall); yield return null;
 
         Move(lane); yield return new WaitForSecondsRealtime(.2f);
-        for (int i = 0; i < 2; i++) { Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.1f); Keys(); yield return new WaitForSecondsRealtime(1.1f); }
+        int dodges = Mathf.FloorToInt(player.maxStamina / player.dodgeStaminaCost);
+        for (int i = 0; i < dodges; i++)
+        {
+            Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.10f); Keys();
+            yield return new WaitForSecondsRealtime(player.dodgeDuration + player.dodgeRecovery - .065f);
+        }
         Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.08f);
         Check(!player.IsDodging && player.CurrentStamina < player.dodgeStaminaCost, "Insufficient stamina prevents another dodge even after recovery");
 
         Keys(); float beforePickup = player.CurrentStamina;
-        player.currentHealth = player.maxHealth - 30; weapon.currentReserve = 0;
+        player.currentHealth = player.maxHealth - 30; weapon.currentReserve = 0; weapon.currentClip = 2;
         var pickupPrefab = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/Prefabs/SupplyPickup.prefab");
         var supply = Object.Instantiate(pickupPrefab, player.transform.position + Vector3.up * .7f, Quaternion.identity);
         yield return new WaitForSecondsRealtime(.12f);
         Check(supply == null && player.CurrentStamina >= beforePickup + 34.9f, "Touching a real supply cube immediately restores 35 stamina");
-        Check(player.currentHealth >= player.maxHealth - 15.1f && weapon.currentReserve > 0, "The same cube retains its health and ammunition recovery");
+        Check(player.currentHealth >= player.maxHealth - 15.1f && weapon.currentReserve > 0 && weapon.currentClip == weapon.magazineSize,
+            "The same cube restores health and reserve ammunition and fills the active magazine");
+        player.RestoreStamina(player.maxStamina - player.CurrentStamina - 10);
         supply = Object.Instantiate(pickupPrefab, player.transform.position + Vector3.up * .7f, Quaternion.identity);
         yield return new WaitForSecondsRealtime(.12f);
         Check(supply == null && player.CurrentStamina == player.maxStamina, "Supply cube stamina recovery is capped at the player's maximum");
@@ -332,7 +375,78 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     IEnumerator Test()
     {
         yield return new WaitForSecondsRealtime(1); Pair(); yield return new WaitForSecondsRealtime(.2f);
+        if (Environment.GetEnvironmentVariable("DUNGEON_ARRIVAL_ROOM_ONLY") == "1")
+        {
+            yield return TestExpeditionArrivalRooms();
+            yield return TestContinuedArrivalRoom();
+            yield return TestDungeonBiomes();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_GUNFIRE_POOL_ONLY") == "1")
+        {
+            yield return TestGunfirePool();
+            yield return TestDungeonBiomes();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_BIOME_BOSSES_ONLY") == "1")
+        {
+            yield return TestDungeonBiomes();
+            yield return TestAdditionalBossPatterns();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_TEN_BOSSES_ONLY") == "1")
+        {
+            yield return TestTenBossExpedition();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_DEPTH_SELECTION_ONLY") == "1")
+        {
+            CheckLegacyDepthSave();
+            yield return TestDepthSelection();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_AUDIO_REFRESH_ONLY") == "1")
+        {
+            yield return TestAudioRefresh();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_MIMIC_MIX_ONLY") == "1")
+        {
+            CheckDungeonAudio();
+            yield return TestMimicCombat();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_SUPPLY_SLIDE_ONLY") == "1")
+        {
+            CheckDungeonAudio();
+            yield return TestAntechamberSupply();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_REGION_ROUTES_ONLY") == "1")
+        {
+            yield return TestDungeonBiomes();
+            yield return TestDesertWaveProgression();
+            yield return TestJungleBranchProgression();
+            yield return TestAshRouteProgression();
+            yield return TestShieldEncounter();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_MIMIC_WALK_ONLY") == "1")
+        {
+            yield return TestMimicEntranceWalk();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_DEPTH_POLISH_ONLY") == "1")
+        {
+            yield return TestEliteDoorClearance();
+            yield return TestWeaponAndStaminaTuning();
+            yield return TestDeepBossPatterns();
+            yield break;
+        }
         Check(Game.State == ExpeditionState.Hub && Game.Progress.gold == 100, "Fresh v1.4 starts at the hub with 100 gold");
+        Check(Game.Depth == 1, "A fresh save starts at depth one");
+        CheckLegacyDepthSave();
+        yield return TestDepthSelection();
         CheckDungeonAudio();
         Game.AddGold(700); Game.BuyWeapon(1); Game.BuyUpgrade(0); Game.BuyUpgrade(1);
         int balance = Game.Progress.gold;
@@ -344,25 +458,35 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Check(Game.Progress.gold == 100 && Game.Progress.ownedWeapons.SequenceEqual(new[] { true, false, false, false }), "Confirmed new game resets money and weapon unlocks");
         Check(Game.Progress.healthLevel == 0 && Game.Progress.damageLevel == 0 && Game.player.maxHealth == 100 && Game.weapons.GetCurrentWeapon() == Game.weapons.weapons[0], "New game removes upgrades and equips the pistol");
         Check(ProgressionSave.Load().gold == 100 && JsonUtility.FromJson<ProgressionData>(File.ReadAllText(ProgressionSave.FilePath + ".bak")).healthLevel == 0, "Both primary save and backup use the new-game state");
-        Game.AddGold(1000); for (int i = 1; i < 4; i++) Game.BuyWeapon(i); for (int i = 0; i < 3; i++) Game.BuyUpgrade(i); Game.weapons.EquipImmediately(0);
+        Game.AddGold(RogueliteGame.WeaponPrices.Sum() + Enumerable.Range(0, 3).Sum(Game.UpgradePrice));
+        for (int i = 1; i < 4; i++) Game.BuyWeapon(i); for (int i = 0; i < 3; i++) Game.BuyUpgrade(i); Game.weapons.EquipImmediately(0);
         Capture("hub-v1.3");
         Game.SeedOverride = 101; Game.BeginExpedition(); yield return WaitGenerated();
         Check(Game.IsPlaying && !Game.Generating, "A complete procedural dungeon is built at the entrance");
+        int shallowGold = MaximumLayoutGold(1);
+        int twoClearGold = 100 + shallowGold + MaximumLayoutGold(2);
+        Check(100 + shallowGold >= RogueliteGame.WeaponPrices[1] && twoClearGold < RogueliteGame.WeaponPrices[1] + RogueliteGame.WeaponPrices[2],
+            "A full first run can afford a first weapon but two shallow clears cannot buy the first two weapon upgrades together");
         yield return null;
         Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon, "Dungeon entry switches to the ruins ambience");
+        Check(Game.generator.World.GetComponentsInChildren<Collider>().Where(collider => collider.enabled)
+            .All(collider => collider.bounds.min.x > Game.hubSpawn.position.x + 100),
+            "Generated rooms and arena stay clear of the hub");
         Check(Game.generator.NavigationVerified, "All room connections and upper spawn positions pass NavMesh path checks");
-        Check(Game.rooms.Length >= 8 && Game.rooms.Length <= 10 && Game.rooms.Count(r => r.rewardRoom) == 1, "Dungeon contains 8 to 10 rooms including the antechamber and boss arena");
+        Check(Game.rooms.Length >= 9 && Game.rooms.Length <= 11 && Game.rooms.Count(r => r.rewardRoom) == 1, "The dungeon adds one arrival room to its existing rooms");
         Check(Game.rooms.Any(r => r.roomSize.x >= 40) && Game.rooms.Any(r => r.template == RoomTemplate.Gallery), "Wide halls and a two-floor gallery are present");
-        Check(Game.rooms[0].Spawning && AllEnemies.Length == 0 && Game.rooms.Skip(1).All(r => !r.Started && r.AliveCount == 0),
-            "Generating a dungeon places no enemy actors and only starts the arrival sequence in the starting room");
+        Check(Game.ActiveRoomIndex == Game.generator.Layout.ArrivalIndex && AllEnemies.Length == 0
+            && Game.rooms.Where(r => r.template != RoomTemplate.Arrival).All(r => !r.Started && r.AliveCount == 0),
+            "Generating a dungeon starts in an empty room and leaves all encounters inactive");
         yield return new WaitForSecondsRealtime(.18f);
         Capture("encounter-entry");
-        yield return WaitForSpawns(Game.rooms[0]);
+        yield return Enter(0);
         Freeze();
         Check(Enemies.Length == 3 && Enemies.All(e => Vector2.Distance(new Vector2(e.Anchor.x, e.Anchor.z), new Vector2(Game.dungeonSpawn.position.x, Game.dungeonSpawn.position.z)) >= 8.99f), "Depth one materializes three enemies away from the player spawn");
         Check(Enemies.All(e => e.ShotsFired == 0) && Object.FindObjectsByType<Projectile>(FindObjectsSortMode.None).Length == 0, "Enemies cannot shoot on their creation frame before acquiring and aiming");
         yield return TestMobility();
         Freeze();
+        yield return TestExplorationHud();
         Check(Game.weapons.weapons.All(w => w.transform.Find("AssetGun") != null), "Existing gun assets remain attached to all four player weapons");
         string firstSignature = Game.generator.Layout.Signature;
         File.WriteAllText("Validation/layout-seed-101.json", JsonUtility.ToJson(Game.generator.Layout, true));
@@ -372,10 +496,13 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Move(Game.rooms[0].transform.position + new Vector3(0, .06f, -5));
         float pitch = Quaternion.LookRotation(target.transform.position + Vector3.up - Game.player.playerCamera.position).eulerAngles.x; if (pitch > 180) pitch -= 360;
         Mouse(false, new Vector2(0, -pitch / Game.player.mouseSensitivity)); yield return new WaitForSecondsRealtime(.1f);
-        balance = Game.Progress.gold; Mouse(true); yield return new WaitForSecondsRealtime(.7f); Mouse(false);
-        Check(target.IsDead && Game.Progress.gold > balance, "Actual mouse fire kills an enemy and preserves gold");
+        balance = Game.Progress.gold;
+        int carried = Game.RunGold;
+        Mouse(true); yield return new WaitForSecondsRealtime(.7f); Mouse(false);
+        Check(target.IsDead && Game.RunGold > carried && Game.Progress.gold == balance && ProgressionSave.Load().gold == balance,
+            "Actual mouse fire earns run gold without crediting the permanent balance");
         Kill(); Check(Game.rooms[0].Cleared && Game.rooms[0].gates.All(g => !g.activeSelf), "Clearing a generated room opens its connected doors");
-        yield return TestRoomArrival(Game.rooms[0].connections.Single(), Key.LeftShift);
+        yield return TestRoomArrival(Game.rooms[0].connections.Single(index => index != Game.generator.Layout.ArrivalIndex), Key.LeftShift);
         int gallery = Array.FindIndex(Game.rooms, r => r.template == RoomTemplate.Gallery);
         var graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray();
         foreach (int next in DungeonLayout.Route(graph, 0, gallery).Skip(1)) { yield return Enter(next); if (next != gallery) Kill(); }
@@ -477,15 +604,25 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             Check(Vector3.Dot(Game.player.transform.position - doorwayStart, -outward) > 7, "Actual Rigidbody player walks straight through the gallery side doorway without hitting a ramp");
             Capture("gallery-door-clearance");
         }
-        balance = Game.Progress.gold; Game.player.TakeDamage(10000);
-        Check(Game.State == ExpeditionState.Dead && ProgressionSave.Load().gold == balance, "Death preserves earned currency in the generated dungeon");
-        Game.ReturnToHub(false); Check(Game.Progress.healthLevel == 1 && Game.Progress.ownedWeapons.All(x => x), "Returning from death preserves upgrades and equipment");
-        Game.SeedOverride = 773; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
+        balance = Game.Progress.gold; carried = Game.RunGold; Game.player.TakeDamage(10000);
+        Check(Game.State == ExpeditionState.Dead && carried > 0 && Game.RunGold == 0 && ProgressionSave.Load().gold == balance,
+            "Death discards run gold and preserves the prior permanent balance");
+        var defeatedWorld = Game.generator.World;
+        Game.ReturnToHub();
+        Check(Game.Progress.healthLevel == 1 && Game.Progress.ownedWeapons.All(x => x), "Returning from death preserves upgrades and equipment");
+        Check(Game.generator.World == null && !defeatedWorld.activeInHierarchy,
+            "Returning after a loss disables dungeon geometry before restoring player control");
+        Game.SeedOverride = 773; Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0); Freeze();
         Check(Game.generator.Layout.Signature != firstSignature && Game.generator.NavigationVerified, "A different seed creates a different navigable dungeon");
         File.WriteAllText("Validation/layout-seed-773.json", JsonUtility.ToJson(Game.generator.Layout, true)); Capture("second-map");
+        var antechamber = Game.rooms[Game.rooms.Length - 2];
+        var antechamberSupply = CheckAntechamberCrate(antechamber);
         Kill(); graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray();
-        yield return TestRoomArrival(Game.rooms[0].connections.Single(), Key.LeftAlt);
+        yield return TestRoomArrival(Game.rooms[0].connections.Single(index => index != Game.generator.Layout.ArrivalIndex), Key.LeftAlt);
         foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 1).Skip(1).Where(i => Game.rooms[i].template != RoomTemplate.BossArena)) { yield return Enter(next); Kill(); }
+        Game.EnterRoom(antechamber.roomIndex);
+        Check(antechamber.GetComponentsInChildren<PickupItem>().Single() == antechamberSupply,
+            "Entering or returning to the antechamber leaves the original crate in place");
         var encounter = Game.generator.Boss; yield return new WaitForSecondsRealtime(.2f); encounter.BeginIntro(); encounter.CompleteIntro();
         Check(encounter.State == BossEncounterState.Fighting, "The antechamber leads into a boss encounter");
         encounter.Health.TakeDamage(10000); yield return null; yield return null;
@@ -507,33 +644,289 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             "The return portal uses the same animated surface and stone arch as the hub entrance");
         Move(Game.returnPortal.transform.position - Game.returnPortal.transform.forward * 3 + Vector3.up * .06f, Game.returnPortal.transform.eulerAngles.y); yield return new WaitForSecondsRealtime(.15f);
         Capture("return-portal-open");
+        var completedWorld = Game.generator.World;
+        Vector3 oldEntry = Game.dungeonSpawn.position;
+        string bossName = encounter.BossName;
         Keys(Key.E); yield return new WaitForSecondsRealtime(.1f); Keys(); yield return new WaitForSecondsRealtime(.2f);
-        Check(Game.State == ExpeditionState.Hub && Game.Progress.completedRuns == 1, "E at the generated exit completes the expedition");
-        Check(Game.Sound.Soundscape == DungeonSoundscape.Hub, "Returning through the portal brings back the hub ambience");
         var result = Game.LastExpeditionResult;
-        Check(Game.ui.OpenPanel == "result" && result.HasValue && result.Value.Depth == 1 && result.Value.Gold == Game.RunGold
-            && result.Value.Seconds > 0 && result.Value.Boss == encounter.BossName, "Returning to the hub shows the completed run's depth, boss, gold and clear time");
+        Check(Game.IsPlaying && Game.Depth == 1 && Game.ui.OpenPanel == "result" && Game.Progress.completedRuns == 1
+            && Game.ui.ActionButtons[0].interactable && Game.ui.ActionButtons[1].interactable,
+            "E at the generated portal opens both choices without leaving the current depth");
+        Check(result.HasValue && result.Value.Depth == 1 && result.Value.Gold == Game.RunGold
+            && result.Value.Seconds > 0 && result.Value.Boss == bossName, "The choice screen shows the cleared depth, boss, earned gold and clear time");
         Capture("expedition-result");
-        Game.ui.ActionButtons[0].onClick.Invoke();
-        Check(!Game.OverlayOpen && Game.State == ExpeditionState.Hub, "The victory summary closes cleanly back into the hub");
-        balance = Game.Progress.gold; SceneManager.LoadScene("HubDungeon"); yield return new WaitForSecondsRealtime(1); Pair();
-        Check(Game.Progress.gold == balance && Game.Progress.healthLevel == 1 && Game.Progress.completedRuns == 1, "Reloading restores permanent progress");
+        Keys(Key.Escape); yield return new WaitForSecondsRealtime(.1f); Keys();
+        Check(Game.IsPlaying && !Game.OverlayOpen && Game.generator.World == completedWorld,
+            "Escape closes the choice and leaves the player in the cleared arena");
+        yield return null;
+        Keys(Key.E); yield return new WaitForSecondsRealtime(.1f); Keys(); yield return null;
+        balance = Game.Progress.gold;
+        carried = Game.RunGold;
+        Check(carried > 0 && ProgressionSave.Load().gold == balance, "A boss clear leaves all earned gold pending until the return is chosen");
+        Check(Game.ui.OpenPanel == "result" && Game.Progress.completedRuns == 1, "Reopening the portal choices does not award another clear");
+        Game.ui.ActionButtons[1].onClick.Invoke();
+        Game.ui.ActionButtons[1].onClick.Invoke();
+        yield return new WaitForSecondsRealtime(.2f);
+        balance += carried;
+        Check(Game.State == ExpeditionState.Hub && Game.Depth == 1 && !Game.OverlayOpen
+            && Game.RunGold == 0 && Game.Progress.gold == balance && ProgressionSave.Load().gold == balance,
+            "Returning through the boss choice banks the run gold once and resets the next expedition to depth one");
+        Check(completedWorld == null && Game.generator.World == null && Game.generator.BossGeometry == null && Game.rooms.Length == 0,
+            "Boss victory return removes the arena, corridors and their wall colliders");
+        Check(Game.generator.Surface == null && Game.generator.BossSurface == null
+            && !NavMesh.SamplePosition(oldEntry, out _, 2, NavMesh.AllAreas),
+            "Both dungeon navigation surfaces are removed on return to the hub");
+        Check(Game.Sound.Soundscape == DungeonSoundscape.Hub, "Returning through the portal brings back the hub ambience");
+        yield return null;
+        Capture("hub-after-boss-return");
+        SceneManager.LoadScene("HubDungeon"); yield return new WaitForSecondsRealtime(1); Pair();
+        Check(Game.Progress.gold == balance && Game.Progress.healthLevel == 1 && Game.Progress.completedRuns == 1 && Game.Depth == 1,
+            "Reloading restores permanent progress and starts from depth one");
         Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke(); SceneManager.LoadScene("HubDungeon"); yield return new WaitForSecondsRealtime(1); Pair();
-        Check(Game.Progress.gold == 100 && Game.Progress.healthLevel == 0 && Game.Progress.completedRuns == 0 && !Game.OwnsWeapon(1), "New-game reset remains fresh after reloading");
+        Check(Game.Progress.gold == 100 && Game.Progress.healthLevel == 0 && Game.Progress.completedRuns == 0 && !Game.OwnsWeapon(1)
+            && Game.Depth == 1, "New-game reset remains fresh after reloading");
         foreach (int seed in new[] { 202, 509, 1907, 4096 })
         {
-            Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
+            Game.SeedOverride = seed; Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0); Freeze();
             Check(Game.IsPlaying && Game.generator.NavigationVerified, "All door approaches and elevated paths remain clear at seed " + seed);
             yield return CheckEntrySpawns();
-            Game.ReturnToHub(false);
+            Game.ReturnToHub();
         }
-        Game.Progress.completedRuns = 4; Game.SeedOverride = 101; Game.BeginExpedition(); yield return WaitGenerated(); yield return WaitForSpawns(Game.rooms[0]); Freeze();
-        Check(Enemies.Length == 5 && Game.rooms[0].AttackLimit == 3, "Depth five adds two enemies while limiting simultaneous attacks to three");
-        Check(Enemies.First(e => e.role == EnemyRole.Rifleman).enemyWeapon.damage > 12, "Higher depth increases enemy damage as well as density");
-        Game.ReturnToHub(false); Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
+        yield return TestDepthLadder();
         yield return TestExpeditionRewards();
         yield return TestBossEdition();
+        yield return TestWyvernBoss();
+        yield return TestColossusBoss();
+        yield return TestCombatProgression();
+        yield return TestSceneryRooms();
         Check(errors.Count == 0, "No runtime errors in reset, generation, elevation, tactics, bosses and save scenarios");
+    }
+
+    IEnumerator TestExplorationHud()
+    {
+        var hud = (RectTransform)GameObject.Find("Roguelite HUD").transform;
+        var map = hud.Find("Dungeon Map");
+        var title = (RectTransform)map.Find("Map Title");
+        var plot = (RectTransform)map.Find("Map Plot");
+        var geometry = plot.Find("Map Geometry");
+        var dot = (RectTransform)plot.Find("Map Player");
+        var layout = Game.generator.Layout;
+        int ante = Array.FindIndex(layout.nodes, node => node.template == RoomTemplate.Antechamber);
+        var titleCorners = new Vector3[4]; var plotCorners = new Vector3[4];
+        title.GetWorldCorners(titleCorners); plot.GetWorldCorners(plotCorners);
+        Check(titleCorners[0].y > plotCorners[1].y, "The minimap heading and the clipped room map have separate vertical areas");
+        Check(geometry.Find("Map Room " + ante) == null && geometry.Find("Map Room " + layout.ExitIndex) != null
+            && geometry.GetComponentsInChildren<TMPro.TMP_Text>().Count(label => label.text == "보스") == 1
+            && geometry.Cast<Transform>().Count(child => child.name == "Map Passage") == layout.nodes.Sum(node => node.neighbors.Length) / 2,
+            "The minimap has one boss room label and keeps all passages through its unlabeled antechamber");
+        var bossTile = (RectTransform)geometry.Find("Map Room " + layout.ExitIndex);
+        var bossLabel = bossTile.GetComponentInChildren<TMPro.TMP_Text>().rectTransform;
+        var labelBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(bossTile, bossLabel);
+        Check(!bossTile.rect.Overlaps(new Rect(labelBounds.min, labelBounds.size)),
+            "The boss label sits outside the arena tile and cannot be covered by a dot within the arena");
+        Check(dot.gameObject.activeInHierarchy && dot.GetComponentInChildren<UnityEngine.UI.Image>().sprite != null
+            && dot.GetChild(0).GetComponent<UnityEngine.UI.Image>().color.r > .95f
+            && dot.GetChild(0).GetComponent<UnityEngine.UI.Image>().color.g < .28f,
+            "The live minimap marker is a visible red dot");
+
+        var healthGauge = (RectTransform)hud.Find("Health Gauge");
+        var staminaGauge = (RectTransform)hud.Find("Stamina Gauge");
+        var stamina = staminaGauge.GetComponent<UnityEngine.UI.Slider>();
+        Check(healthGauge.rect.size == staminaGauge.rect.size, "Health and stamina tracks use the same gauge dimensions");
+        Vector3 before = Game.player.transform.position;
+        float heading = Game.player.transform.eulerAngles.y;
+        Vector2 initial = dot.anchoredPosition;
+        int neighbor = layout.nodes[0].neighbors[0];
+        var entryRoom = (RectTransform)geometry.Find("Map Room 0");
+        var nextRoom = (RectTransform)geometry.Find("Map Room " + neighbor);
+        float scale = Vector2.Distance(entryRoom.anchoredPosition, nextRoom.anchoredPosition)
+            / Vector3.Distance(Game.generator.Center(layout.nodes[0]), Game.generator.Center(layout.nodes[neighbor]));
+        Keys(Key.D, Key.LeftShift); yield return new WaitForSecondsRealtime(.56f);
+        Vector3 travel = Game.player.transform.position - before;
+        Vector2 markerTravel = dot.anchoredPosition - initial;
+        Check(travel.magnitude > 2 && markerTravel.sqrMagnitude > .6f
+            && Vector2.Distance(markerTravel, new Vector2(travel.x, travel.z) * scale) < .5f,
+            "Real Rigidbody movement continuously shifts the red dot by the same amount and direction on the minimap");
+        Check(stamina.value < .94f && Mathf.Abs(stamina.value - Game.player.CurrentStamina / Game.player.maxStamina) < .012f,
+            "The matching stamina gauge visibly drains with real sprint input");
+        var staminaLabel = hud.Find("Stamina Label").GetComponent<TMPro.TMP_Text>();
+        var fill = stamina.fillRect.GetComponent<UnityEngine.UI.Image>();
+        Check(staminaLabel.text == "스태미너" && fill.color.b > fill.color.g && fill.color.g > fill.color.r
+            && stamina.fillRect.rect.width < staminaGauge.rect.width && fill.gameObject.activeInHierarchy,
+            "The blue stamina bar drains while its label stays free of numbers and movement status");
+        Check(!hud.GetComponentsInChildren<TMPro.TMP_Text>().Any(text => text.text.Contains("WASD") || text.text.Contains("SHIFT 달리기")),
+            "The HUD has no persistent strip of action controls");
+        var lowerWidgets = new Transform[] { healthGauge, hud.Find("Health Label"), staminaGauge, staminaLabel.rectTransform,
+            Game.weapons.ammoText.rectTransform, Game.weapons.weaponNameText.rectTransform };
+        var bounds = lowerWidgets.Select(widget => RectTransformUtility.CalculateRelativeRectTransformBounds(hud, widget)).ToArray();
+        Check(bounds.All(box => box.min.y >= hud.rect.yMin + 22 && box.max.y <= hud.rect.yMin + 130)
+            && bounds.Min(box => box.min.y) <= hud.rect.yMin + 32,
+            "Health, stamina and ammo sit near the bottom without touching or crossing the screen edge");
+        Check(bounds[0].min.y > bounds[2].max.y
+            && bounds[4].min.y > bounds[5].max.y, "The bottom meters and ammo labels remain in separate rows");
+        Capture("bottom-hud-16x9", 1600, 900);
+        Capture("hud-short-view", 1215, 620);
+        Keys();
+        Move(before, heading);
+        yield return null;
+        Check(staminaLabel.text == "스태미너" && Mathf.Approximately(stamina.value, 1) && fill.gameObject.activeInHierarchy,
+            "The idle stamina HUD returns to a full bar with a label only");
+    }
+
+    int MaximumLayoutGold(int depth) => Game.rooms.Where(room => room.tacticalSpawns.Length > 0)
+        .Sum(room => room.tacticalSpawns.Count(spawn => spawn.minimumDepth <= depth) * ExpeditionBalance.KillGold(depth, false)
+            + ExpeditionBalance.RoomGold(depth, room.template)) + ExpeditionBalance.BossGold(depth) + ExpeditionBalance.ChestGold(depth);
+
+    void CheckLegacyDepthSave()
+    {
+        string originalPath = ProgressionSave.PathOverride;
+        string legacyPath = Path.Combine(Path.GetDirectoryName(ProgressionSave.FilePath), "test-legacy-depth.json");
+        try
+        {
+            ProgressionSave.PathOverride = legacyPath;
+            File.WriteAllText(legacyPath, "{\"version\":1,\"gold\":2576,\"ownedWeapons\":[true,true,false,true],\"healthLevel\":3,\"completedRuns\":19}");
+            var migrated = ProgressionSave.Load();
+            Check(migrated.gold == 2576 && migrated.ownedWeapons[3]
+                && migrated.healthLevel == 3 && migrated.completedRuns == 19 && migrated.highestClearedDepth == 0,
+                "Legacy saves without depth history preserve gold and equipment and start unlocking from depth one");
+            File.WriteAllText(legacyPath, "{\"version\":3,\"gold\":850,\"ownedWeapons\":[true,true,false,false],\"nextDepth\":9,\"ownedModifications\":2,\"equippedModifications\":[1,0,0]}");
+            migrated = ProgressionSave.Load();
+            Check(migrated.gold == 850 && migrated.ownedWeapons[1] && migrated.equippedModifications[0] == 1
+                && migrated.highestClearedDepth == 8 && !JsonUtility.ToJson(migrated).Contains("nextDepth"),
+                "A legacy unlocked depth is restored without losing gold, equipment or modifications");
+            File.WriteAllText(legacyPath, "{\"version\":4,\"ownedWeapons\":[true,false,false,false],\"highestClearedDepth\":99}");
+            Check(ProgressionSave.Load().highestClearedDepth == DungeonLayout.MaxDepth, "Saved cleared depth is capped at the final boss");
+        }
+        finally
+        {
+            ProgressionSave.PathOverride = originalPath;
+            if (File.Exists(legacyPath)) File.Delete(legacyPath);
+        }
+    }
+
+    IEnumerator TestDepthLadder()
+    {
+        Check(ExpeditionBalance.BossGold(1) == 105 && ExpeditionBalance.BossGold(5) == 140
+            && ExpeditionBalance.BossGold(6) == 230 && ExpeditionBalance.BossGold(8) == 284
+            && ExpeditionBalance.BossGold(14) - ExpeditionBalance.BossGold(13) == 20 + 7
+            && ExpeditionBalance.BossGold(15) == ExpeditionBalance.BossGold(14),
+            "Deep clear rewards start at depth six, grow by twenty per floor and cap the bonus at depth fourteen");
+        Check(Mathf.Abs(ExpeditionBalance.EnemyHealth(8) - 1.867f) < .002f
+            && ExpeditionBalance.EnemyHealth(20) > ExpeditionBalance.EnemyHealth(8)
+            && ExpeditionBalance.EnemyHealth(20) < 2.33f,
+            "Enemy durability keeps rising beyond depth eight on the slower curve");
+        Game.DepthOverride = 3;
+        Game.SeedOverride = 101;
+        Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0); Freeze();
+        Check(Game.Depth == 3 && Enemies.Length == 4 && Game.rooms[0].AttackLimit == 2,
+            "Depth three adds a fourth guard while retaining two simultaneous attacks");
+        Game.ReturnToHub();
+        Game.AddGold(RogueliteGame.WeaponPrices[1] + Game.UpgradePrice(0));
+        Check(Game.BuyWeapon(1) && Game.BuyUpgrade(0), "The deeper run carries actual purchased permanent gear");
+        Game.Progress.completedRuns = 12;
+        Game.DepthOverride = 5;
+        Game.SeedOverride = 101;
+        Game.BeginExpedition(); yield return WaitGenerated();
+        yield return Enter(0); Freeze();
+        Check(Game.Depth == 5 && Enemies.Length == 5 && Game.rooms[0].AttackLimit == 3,
+            "Depth five adds two enemies independently of lifetime clears while limiting simultaneous attacks to three");
+        var rifleman = Enemies.First(e => e.role == EnemyRole.Rifleman);
+        float previousDamage = rifleman.enemyWeapon.damage;
+        float previousHealth = rifleman.maxHealth;
+        Check(previousDamage > 12 && previousHealth > 70, "Higher depth increases enemy damage and health as well as density");
+        Kill();
+        yield return OpenCurrentTreasure();
+        var relic = Game.TreasureChoices[0];
+        Game.ui.ActionButtons[0].onClick.Invoke();
+        var connections = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
+        foreach (int next in DungeonLayout.Route(connections, 0, Game.rooms.Length - 2).Skip(1))
+        {
+            yield return Enter(next);
+            yield return ClearTestRoom(Game.rooms[next]);
+        }
+        yield return new WaitForSecondsRealtime(.2f);
+        var encounter = Game.generator.Boss;
+        encounter.BeginIntro(); encounter.CompleteIntro();
+        Check(encounter.State == BossEncounterState.Fighting && encounter.kind == BossKind.Anglerfish && encounter.Health.Maximum > 1770,
+            "The fixed depth-five Anglerfish has increased health");
+        encounter.Actor.StopFight();
+        float before = Game.player.currentHealth;
+        encounter.Pool.Hurt(20, encounter.Pool.NextAttack());
+        Check(before - Game.player.currentHealth > 20, "A real pooled boss hit scales its damage with depth");
+        encounter.Health.TakeDamage(100000);
+        var portal = Game.returnPortal.GetComponent<RogueInteractable>();
+        float limit = Time.realtimeSinceStartup + 5;
+        while (!portal.CanUse && Time.realtimeSinceStartup < limit) yield return null;
+        Check(portal.CanUse && Game.Depth == 5 && Game.Progress.completedRuns == 13,
+            "Beating the boss records a clear and keeps the player at the cleared depth until they choose");
+        Move(portal.transform.position - portal.transform.forward * 3 + Vector3.up * .06f, portal.transform.eulerAngles.y);
+        yield return new WaitForSecondsRealtime(.15f);
+        Keys(Key.E); yield return new WaitForSecondsRealtime(.15f); Keys(); yield return null;
+        Check(Game.ui.OpenPanel == "result" && Game.LastExpeditionResult?.Depth == 5, "The depth-five boss portal offers a direct descent to depth six");
+        var weapon = Game.weapons.GetCurrentWeapon();
+        weapon.currentClip = 2;
+        weapon.currentReserve = 17;
+        Game.player.currentHealth = 63;
+        int earned = Game.RunGold;
+        var previousWorld = Game.generator.World;
+        Game.SeedOverride = 773;
+        Game.ui.ActionButtons[0].onClick.Invoke();
+        yield return WaitGenerated(); yield return Enter(0); Freeze();
+        rifleman = Enemies.First(e => e.role == EnemyRole.Rifleman);
+        Check(Game.IsPlaying && Game.Depth == 6 && Game.generator.Boss.kind == BossKind.Twins
+            && previousWorld == null && !Game.OverlayOpen
+            && rifleman.maxHealth > previousHealth && rifleman.enemyWeapon.damage > previousDamage,
+            "Descending selects the fixed depth-six Twins and strengthens the ordinary enemies");
+        Check(Game.RunGold == earned && Game.ActiveRelic == relic && !Game.TreasureClaimed && Game.player.currentHealth == 63
+            && weapon.currentClip == 2 && weapon.currentReserve == 17,
+            "Going deeper keeps the run's gold, equipped relic, remaining health and ammo while resetting floor rewards");
+        Kill();
+        int gold = Game.Progress.gold;
+        Check(Game.RunGold > earned && ProgressionSave.Load().gold == gold, "Continuing past a boss carries earned gold without banking it");
+        connections = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
+        foreach (int next in DungeonLayout.Route(connections, 0, Game.rooms.Length - 2).Skip(1))
+        {
+            yield return Enter(next);
+            yield return ClearTestRoom(Game.rooms[next]);
+        }
+        encounter = Game.generator.Boss;
+        encounter.BeginIntro(); encounter.CompleteIntro();
+        int beforeBonus = Game.RunGold;
+        encounter.Health.TakeDamage(100000);
+        encounter.SecondaryActor.health.TakeDamage(100000);
+        yield return null; yield return null;
+        Check(encounter.State == BossEncounterState.Victory && Game.RunGold == beforeBonus + 230
+            && ProgressionSave.Load().gold == gold,
+            "A real depth-six victory adds its ninety-gold bonus once to pending gold");
+        Game.player.TakeDamage(100000);
+        var saved = ProgressionSave.Load();
+        Check(Game.State == ExpeditionState.Dead && Game.Depth == 6 && Game.RunGold == 0 && saved.gold == gold
+            && saved.ownedWeapons[1] && saved.healthLevel == 1,
+            "Dying at depth six loses unbanked gold from both floors and preserves existing gold, weapons and upgrades");
+        Keys(Key.R); yield return new WaitForSecondsRealtime(.15f); Keys();
+        Check(Game.State == ExpeditionState.Hub && Game.Depth == 1 && Game.Progress.gold == gold && Game.ActiveRelic == ExpeditionReward.None,
+            "The death-screen return ends the run and resets depth without removing permanent progress");
+        Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0); Freeze();
+        Check(Game.Depth == 1 && Enemies.Length == 3 && Game.weapons.GetCurrentWeapon() == Game.weapons.weapons[1],
+            "The next expedition restarts at depth one with the bought weapon still equipped");
+        Game.ReturnToHub();
+        Game.DepthOverride = 8;
+        Game.SeedOverride = 773; Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0); Freeze();
+        Check(Game.Depth == 8 && Enemies.Length == 6 && Game.rooms[0].AttackLimit == 3 && Game.generator.NavigationVerified,
+            "Depth eight adds a mobile shooter while retaining safe paths and a three-enemy attack limit");
+        Kill();
+        gold = Game.Progress.gold;
+        Check(Game.RunGold > 0 && ProgressionSave.Load().gold == gold, "The retreat test starts with earned gold still at risk");
+        Keys(Key.Escape); yield return new WaitForSecondsRealtime(.15f); Keys();
+        Check(Game.ui.OpenPanel == "pause", "Escape opens the retreat choice during a deep expedition");
+        Game.ui.ActionButtons[1].onClick.Invoke();
+        Check(Game.State == ExpeditionState.Hub && Game.Depth == 1 && Game.RunGold == 0
+            && Game.Progress.gold == gold && ProgressionSave.Load().gold == gold,
+            "Retreating through the pause menu loses only unbanked gold and brings the hub back to depth one");
+        Game.BeginExpedition(); yield return WaitGenerated();
+        Check(Game.IsPlaying && Game.Depth == 1 && Game.RunGold == 0 && Game.Progress.gold == gold,
+            "The first entry after a retreat starts a fresh depth-one run with the same permanent balance");
+        Game.ReturnToHub(); Game.ui.ShowResetConfirmation(); Game.ui.ActionButtons[0].onClick.Invoke();
     }
 
     void CheckDungeonAudio()
@@ -542,11 +935,27 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var cues = ((DungeonSound[])Enum.GetValues(typeof(DungeonSound))).Select(sound.Clip).ToArray();
         Check(cues.All(clip => clip != null && clip.length > .075f) && cues.Distinct().Count() == cues.Length,
             "Every audio cue has its own imported clip");
-        Check(cues.All(clip =>
+        var tracks = new[] { DungeonSound.HubLoop, DungeonSound.DungeonLoop, DungeonSound.BossLoop, DungeonSound.FinalBossLoop }
+            .Select(sound.Clip).ToArray();
+        Check(tracks.All(clip => clip.loadType == AudioClipLoadType.Streaming && clip.channels == 2 && clip.length > 60),
+            "All four stereo background tracks stream their full loops");
+        Check(cues.Except(tracks).All(clip =>
         {
             var frames = new float[Mathf.Min(clip.samples, 4096) * clip.channels];
             return clip.GetData(frames, 0) && frames.Any(sample => Mathf.Abs(sample) > .015f);
-        }), "Unity decodes audible samples from every sound and music asset");
+        }), "Unity decodes audible samples from every effect");
+        var weapons = Game.weapons.weapons;
+        var shots = weapons.Select(weapon => weapon.shotSound).ToArray();
+        Check(shots.Length == 4 && shots.All(clip => clip != null && clip.length > .05f)
+            && shots.Distinct().Count() == 4, "The four player weapons reference different shot recordings");
+        var rapidWeapon = weapons.OrderBy(weapon => weapon.fireRate).First();
+        Check(rapidWeapon.shotSound.length < rapidWeapon.fireRate, "The machine-gun clip ends before its next round can fire");
+        var shotgun = weapons.Single(weapon => weapon.pelletsCount > 1);
+        var sniper = weapons.OrderByDescending(weapon => weapon.fireRate).First();
+        Check(AssetDatabase.GetAssetPath(shotgun.shotSound) == "Assets/Audio/Shotgun.mp3"
+            && AssetDatabase.GetAssetPath(sniper.shotSound) == "Assets/Audio/Sniper.mp3"
+            && Mathf.Approximately(shotgun.shotVolume, .30f) && Mathf.Approximately(sniper.shotVolume, 1),
+            "The shotgun and sniper use the original project recordings and volumes");
         var entrance = RogueInteractable.All.Single(item => item.kind == InteractionKind.DungeonEntrance);
         Check(entrance.GetComponentsInChildren<AudioSource>().Any(source =>
             source.spatialBlend == 1 && source.loop && source.clip == sound.Clip(DungeonSound.PortalHum)),
@@ -564,13 +973,50 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         warning.Stop();
     }
 
-    static void Capture(string name)
+    AudioSource PlayingTrack(DungeonSound track)
+    {
+        var clip = Game.Sound.Clip(track);
+        return Game.Sound.GetComponentsInChildren<AudioSource>()
+            .FirstOrDefault(source => source.loop && source.spatialBlend == 0 && source.clip == clip && source.volume > 0);
+    }
+
+    IEnumerator TestAudioRefresh()
+    {
+        CheckDungeonAudio();
+        foreach (int depth in new[] { 1, DungeonLayout.MaxDepth })
+        {
+            Game.DepthOverride = depth;
+            yield return PrepareBossArena(101);
+            Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon && PlayingTrack(DungeonSound.DungeonLoop) != null,
+                "Exploration plays the ruins loop before the boss entrance");
+            var encounter = Game.generator.Boss;
+            encounter.BeginIntro();
+            yield return new WaitForSecondsRealtime(.28f);
+            encounter.CompleteIntro();
+            yield return new WaitForSecondsRealtime(.8f);
+            var expected = depth == DungeonLayout.MaxDepth ? DungeonSound.FinalBossLoop : DungeonSound.BossLoop;
+            var music = PlayingTrack(expected);
+            Check(encounter.State == BossEncounterState.Fighting && music != null,
+                "The fight at depth " + depth + " plays " + expected);
+            float combatVolume = music.volume;
+            Game.ui.ShowPause();
+            yield return new WaitForSecondsRealtime(.36f);
+            Check(music.volume < combatVolume * .75f, "Pause ducks the selected music without advancing game time");
+            Game.ui.CancelPanel();
+            encounter.Health.TakeDamage(100000);
+            yield return new WaitForSecondsRealtime(.18f);
+            Check(Game.Sound.Soundscape == DungeonSoundscape.Silent, "Defeating the boss fades out the fight music");
+        }
+        Game.ReturnToHub();
+    }
+
+    static void Capture(string name, int width = 1600, int height = 900)
     {
         var camera = RogueliteGame.Instance.player.playerCamera.GetComponent<Camera>(); var canvas = Object.FindFirstObjectByType<Canvas>();
         var mode = canvas.renderMode; var oldCamera = canvas.worldCamera; canvas.renderMode = RenderMode.ScreenSpaceCamera; canvas.worldCamera = camera; canvas.planeDistance = .15f;
-        var target = new RenderTexture(1600, 900, 24); camera.targetTexture = target; Canvas.ForceUpdateCanvases(); camera.Render();
-        var previous = RenderTexture.active; RenderTexture.active = target; var image = new Texture2D(1600, 900, TextureFormat.RGB24, false);
-        image.ReadPixels(new Rect(0, 0, 1600, 900), 0, 0); image.Apply(); File.WriteAllBytes("Validation/" + name + ".png", image.EncodeToPNG());
+        var target = new RenderTexture(width, height, 24); camera.targetTexture = target; Canvas.ForceUpdateCanvases(); camera.Render();
+        var previous = RenderTexture.active; RenderTexture.active = target; var image = new Texture2D(width, height, TextureFormat.RGB24, false);
+        image.ReadPixels(new Rect(0, 0, width, height), 0, 0); image.Apply(); File.WriteAllBytes("Validation/" + name + ".png", image.EncodeToPNG());
         RenderTexture.active = previous; camera.targetTexture = null; canvas.renderMode = mode; canvas.worldCamera = oldCamera; Object.Destroy(image); Object.Destroy(target);
     }
 }

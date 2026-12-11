@@ -8,7 +8,8 @@ namespace FPSGame
         StepStoneA, StepStoneB, StepBone, StepHeavy, Jump, Land, Dodge, Stance, Equip, Dry, ReloadOut, ReloadIn,
         Armor, StoneHit, BonesFall, Hurt, Hit, WeakHit, SnipeWarning, BossAim, BossCharge, BossFuse, BossWave, BossBlast, BossLob,
         BossPhase, BossIntro, Gate, Chest, Supply, Gold, Upgrade, Relic, RoomClear, MenuOpen, MenuClose, Denied, Defeat,
-        Result, PortalTransit, PortalHum, HubLoop, DungeonLoop, BossLoop
+        Result, PortalTransit, PortalHum, HubLoop, DungeonLoop, BossLoop,
+        FinalBossLoop, EnemyArrival, PortalOpened, BossFall
     }
 
     public enum DungeonSoundscape { Hub, Dungeon, Boss, Silent }
@@ -17,14 +18,13 @@ namespace FPSGame
     public sealed class DungeonAudio : MonoBehaviour
     {
         const int WorldVoices = 12;
-        const float MusicVolume = .31f;
         static readonly string[] names =
         {
             "step_stone_a", "step_stone_b", "step_bone", "step_heavy", "jump", "land", "dodge", "stance", "equip", "dry", "reload_out", "reload_in",
             "armor", "stone_hit", "bones_fall", "hurt", "hit", "weak_hit", "snipe_warning", "boss_aim", "boss_charge", "boss_fuse",
             "boss_wave", "boss_blast", "boss_lob", "boss_phase", "boss_intro", "gate", "chest", "supply", "gold", "upgrade", "relic",
             "room_clear", "menu_open", "menu_close", "denied", "defeat", "result", "portal_transit", "portal_hum",
-            "hub_loop", "dungeon_loop", "boss_loop"
+            "hub_loop", "dungeon_loop", "boss_loop", "final_boss_loop", "enemy_arrival", "portal_opened", "boss_fall"
         };
         readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         readonly AudioSource[] world = new AudioSource[WorldVoices];
@@ -84,8 +84,12 @@ namespace FPSGame
                 {
                     musicIndex = 1 - musicIndex;
                     var source = music[musicIndex];
-                    var track = next == DungeonSoundscape.Hub ? DungeonSound.HubLoop
-                        : next == DungeonSoundscape.Dungeon ? DungeonSound.DungeonLoop : DungeonSound.BossLoop;
+                    var track = next switch
+                    {
+                        DungeonSoundscape.Hub => DungeonSound.HubLoop,
+                        DungeonSoundscape.Dungeon => DungeonSound.DungeonLoop,
+                        _ => game.Depth == DungeonLayout.MaxDepth ? DungeonSound.FinalBossLoop : DungeonSound.BossLoop
+                    };
                     source.Stop();
                     source.clip = Clip(track);
                     source.volume = 0;
@@ -93,11 +97,18 @@ namespace FPSGame
                 }
             }
             float ducking = game.OverlayOpen ? .36f : game.CinematicActive ? .55f : 1;
+            float volume = next switch
+            {
+                DungeonSoundscape.Hub => .26f,
+                DungeonSoundscape.Dungeon => .25f,
+                DungeonSoundscape.Boss => game.Depth == DungeonLayout.MaxDepth ? .30f : .29f,
+                _ => 0
+            };
             for (int i = 0; i < music.Length; i++)
             {
                 var source = music[i];
-                float target = i == musicIndex && next != DungeonSoundscape.Silent ? MusicVolume * ducking : 0;
-                source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .39f);
+                float target = i == musicIndex ? volume * ducking : 0;
+                source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .31f);
                 if (target == 0 && source.volume <= 0 && source.isPlaying) source.Stop();
             }
         }
@@ -138,6 +149,15 @@ namespace FPSGame
 
         Vector3 ListenerPosition => game.player.playerCamera.position;
 
+        public void StopWorld()
+        {
+            for (int i = 0; i < world.Length; i++)
+            {
+                world[i].Stop();
+                busyUntil[i] = 0;
+            }
+        }
+
         public AudioSource StartLoop(Transform parent, DungeonSound cue, float volume, float range)
         {
             AudioClip clip = Clip(cue);
@@ -152,11 +172,16 @@ namespace FPSGame
             return source;
         }
 
-        public void Impact(DamageTeam? team, Vector3 position)
+        public void EnemyImpact(Vector3 position, bool weakPoint, bool armored)
         {
-            if (team == DamageTeam.Player) return;
+            DungeonSound cue = weakPoint ? DungeonSound.WeakHit : armored ? DungeonSound.Armor : DungeonSound.Hit;
+            PlayAt(cue, position, weakPoint ? .86f : armored ? .79f : .72f, 95, 1, 100);
+        }
+
+        public void SurfaceImpact(Vector3 position)
+        {
             if (Time.unscaledTime - lastStoneHit < .072f) return;
-            var source = PlayAt(team == DamageTeam.Enemy ? DungeonSound.Armor : DungeonSound.StoneHit, position, .36f, 35, 1, 165);
+            var source = PlayAt(DungeonSound.StoneHit, position, .36f, 35, 1, 165);
             if (source != null) lastStoneHit = Time.unscaledTime;
         }
 

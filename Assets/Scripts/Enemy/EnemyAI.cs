@@ -16,6 +16,13 @@ namespace FPSGame
         public GameObject supplyPickupPrefab;
         [Range(0, 1)] public float dropChance = .35f;
         public EnemyRole role;
+        public float CurrentHealth => currentHealth;
+        const float ShieldTurnSpeed = 48;
+        const float ShieldRetargetInterval = .85f;
+        Transform shieldPlate;
+        Vector3 shieldFacing;
+        float nextShieldRetarget;
+        bool HasShield => role == EnemyRole.Shield && shieldPlate != null && !isDead;
         public bool IsDead => isDead;
         public bool IsAlerted => alerted;
         public DungeonRoom Encounter => encounter;
@@ -68,16 +75,61 @@ namespace FPSGame
         public void ConfigureTactics(EnemyRole value, Vector3 center, Vector2 size, Transform[] points)
         {
             role = value; roomCenter = center; roomSize = size; Anchor = transform.position; TacticalPoints = points;
-            agent.speed = role == EnemyRole.Skirmisher ? 4.6f : role == EnemyRole.Flanker ? 4.1f : role == EnemyRole.Sniper ? 2.4f : 3;
+            agent.speed = MoveSpeed;
             agent.acceleration = 14; agent.updateRotation = false; agent.stoppingDistance = .35f;
             sightRange = role == EnemyRole.Sniper ? 60 : 34;
             enemyWeapon.isPlayerWeapon = false; enemyWeapon.useProjectiles = true;
-            enemyWeapon.fireRate = role == EnemyRole.Sniper ? 4.5f : role == EnemyRole.Skirmisher ? .4f : role == EnemyRole.Flanker ? .65f : .5f;
+            enemyWeapon.fireRate = role == EnemyRole.Sniper ? 4.5f : role == EnemyRole.Shield ? .9f
+                : role == EnemyRole.Skirmisher ? .4f : role == EnemyRole.Flanker ? .65f : .5f;
             enemyWeapon.damage = role == EnemyRole.Sniper ? 22 : role == EnemyRole.Flanker ? 6 : role == EnemyRole.Skirmisher ? 7 : 9;
             enemyWeapon.projectileSpeed = role == EnemyRole.Sniper ? 45 : 24;
             enemyWeapon.pelletsCount = role == EnemyRole.Flanker ? 2 : 1;
             enemyWeapon.spreadAngle = role == EnemyRole.Flanker ? 4 : role == EnemyRole.Sniper ? 0 : 1;
             strafeSign = UnityEngine.Random.value < .5f ? -1 : 1;
+        }
+
+        float MoveSpeed => role switch
+        {
+            EnemyRole.Skirmisher => 4.6f,
+            EnemyRole.Flanker => 4.1f,
+            EnemyRole.Sniper => 2.4f,
+            EnemyRole.Shield => 2,
+            _ => 3
+        };
+
+        public void BuildShield(DungeonPalette palette)
+        {
+            var plate = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            plate.name = "Iron Shield";
+            plate.layer = gameObject.layer;
+            shieldPlate = plate.transform;
+            shieldPlate.SetParent(transform, false);
+            // 걷는 동안 고개가 앞으로 내려와도 방패 윗부분과 겹치지 않게 가슴 아래에 둔다.
+            shieldPlate.localPosition = new Vector3(0, .74f, .67f);
+            shieldPlate.localScale = new Vector3(1.07f, .98f, .15f);
+            plate.GetComponent<Renderer>().sharedMaterial = palette.iron;
+            foreach (float y in new[] { -.37f, .37f })
+            {
+                var band = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                band.name = "Shield Brace";
+                band.layer = gameObject.layer;
+                band.GetComponent<Collider>().enabled = false;
+                Destroy(band.GetComponent<Collider>());
+                band.transform.SetParent(shieldPlate, false);
+                band.transform.localPosition = new Vector3(0, y, .55f);
+                band.transform.localScale = new Vector3(.94f, .11f, .22f);
+                band.GetComponent<Renderer>().sharedMaterial = palette.portalTrim;
+            }
+        }
+
+        public bool BlocksShot(Collider hit, Vector3 source)
+        {
+            if (!HasShield || hit.transform != shieldPlate) return false;
+            Vector3 direction = source - transform.position;
+            direction.y = 0;
+            if (Vector3.Dot(transform.forward, direction.normalized) < .74f) return false;
+            if (playerTransform != null) Notice(playerTransform.position, true, true);
+            return true;
         }
 
         public void SetEncounter(DungeonRoom room, float damageScale)
@@ -143,7 +195,7 @@ namespace FPSGame
                     Notice(playerTransform.position, false, true);
                 else { Patrol(); return; }
             }
-            agent.speed = role == EnemyRole.Skirmisher ? 4.6f : role == EnemyRole.Flanker ? 4.1f : role == EnemyRole.Sniper ? 2.4f : 3;
+            agent.speed = MoveSpeed;
             float distance = Vector3.Distance(transform.position, playerTransform.position);
             Transform muzzle = enemyWeapon != null && enemyWeapon.muzzlePoint != null ? enemyWeapon.muzzlePoint : transform;
             // 머리만 보이고 총구는 엄폐물에 가려진 경우에도 위치를 바꿈
@@ -153,13 +205,17 @@ namespace FPSGame
             distance = Vector3.Distance(transform.position, TacticalTarget);
             MoveTactically(visible, distance);
             Vector3 horizontal = TacticalTarget - transform.position; horizontal.y = 0;
-            if (horizontal.sqrMagnitude > .001f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), Time.deltaTime * rotationSpeed);
+            if (HasShield) TurnShield(horizontal);
+            else if (horizontal.sqrMagnitude > .001f)
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), Time.deltaTime * rotationSpeed);
             if (!visible || enemyWeapon == null) { alignedSince = visibleSince = -1; chargeStarted = -1; remainingBurst = 0; HideLaser(); return; }
             if (visibleSince < 0) visibleSince = Time.time;
+            float targetAngle = Vector3.Angle(transform.forward, horizontal);
+            if (HasShield && targetAngle > 25) { alignedSince = -1; return; }
             Vector3 direction = PlayerAimPoint - muzzle.position;
             if (direction.sqrMagnitude > .001f)
                 enemyWeapon.transform.rotation = Quaternion.Slerp(enemyWeapon.transform.rotation, Quaternion.FromToRotation(muzzle.forward, direction.normalized) * enemyWeapon.transform.rotation, Time.deltaTime * rotationSpeed);
-            bool aligned = Vector3.Angle(muzzle.forward, direction) <= aimToleranceDegrees && Vector3.Angle(transform.forward, horizontal) <= 12;
+            bool aligned = Vector3.Angle(muzzle.forward, direction) <= aimToleranceDegrees && targetAngle <= 12;
             if (!aligned) { alignedSince = -1; chargeStarted = -1; HideLaser(); return; }
             if (alignedSince < 0) alignedSince = Time.time;
             if (Time.time < firstAttackAt || Time.time - visibleSince < .35f || Time.time - alignedSince < aimHoldTime) return;
@@ -182,7 +238,26 @@ namespace FPSGame
             }
             Vector3 look = agent.velocity.sqrMagnitude > .1f ? agent.velocity : Quaternion.Euler(0, homeYaw + Mathf.Sin(Time.time * .5f + Anchor.x) * 35, 0) * Vector3.forward;
             look.y = 0;
-            if (look.sqrMagnitude > .01f) transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(look), Time.deltaTime * 2);
+            if (look.sqrMagnitude > .01f)
+            {
+                var direction = Quaternion.LookRotation(look);
+                transform.rotation = HasShield
+                    ? Quaternion.RotateTowards(transform.rotation, direction, ShieldTurnSpeed * Time.deltaTime)
+                    : Quaternion.Slerp(transform.rotation, direction, Time.deltaTime * 2);
+            }
+        }
+
+        void TurnShield(Vector3 target)
+        {
+            // 잠깐 정한 방향을 지킨 뒤 다시 조준해 측면으로 돌 틈을 준다.
+            if (Time.time >= nextShieldRetarget && target.sqrMagnitude > .001f)
+            {
+                shieldFacing = target;
+                nextShieldRetarget = Time.time + ShieldRetargetInterval;
+            }
+            if (shieldFacing.sqrMagnitude > .001f)
+                transform.rotation = Quaternion.RotateTowards(transform.rotation,
+                    Quaternion.LookRotation(shieldFacing), ShieldTurnSpeed * Time.deltaTime);
         }
 
         void Notice(Vector3 position, bool hit, bool share)
@@ -191,7 +266,12 @@ namespace FPSGame
             SetSimulationActive(true);
             bool wasAlerted = alerted;
             alerted = true; lastKnownPlayer = position; lastSeenAt = Time.time;
-            if (!wasAlerted) { firstAttackAt = Time.time + (hit ? .25f : .85f); alignedSince = visibleSince = -1; nextMoveAt = 0; }
+            if (!wasAlerted)
+            {
+                firstAttackAt = Time.time + (hit ? .25f : .85f);
+                alignedSince = visibleSince = -1;
+                nextMoveAt = nextShieldRetarget = 0;
+            }
             else if (hit) firstAttackAt = Mathf.Min(firstAttackAt, Time.time + .25f);
             if (!wasAlerted && share && encounter != null) encounter.AlertNearby(this, position);
         }
@@ -214,7 +294,13 @@ namespace FPSGame
             nextMoveAt = Time.time + (role == EnemyRole.Skirmisher ? .75f : 1.1f);
             Vector3 away = transform.position - TacticalTarget; away.y = 0; away.Normalize();
             Vector3 side = Vector3.Cross(Vector3.up, away) * strafeSign;
-            if (role == EnemyRole.Skirmisher)
+            if (HasShield)
+            {
+                CurrentAction = "방패 전진";
+                if (visible && distance < 6) Stop();
+                else MoveTo(TacticalTarget + away * 4.5f);
+            }
+            else if (role == EnemyRole.Skirmisher)
             {
                 CurrentAction = "측면 이동 사격";
                 if (UnityEngine.Random.value < .4f) strafeSign *= -1;
@@ -270,13 +356,13 @@ namespace FPSGame
         void BurstAttack()
         {
             if (Time.time < nextBurstAt || Time.time < nextShotAt) return;
-            int count = remainingBurst == 0 ? (role == EnemyRole.Flanker ? 1 : 2) : remainingBurst;
+            int count = remainingBurst == 0 ? (role == EnemyRole.Flanker || HasShield ? 1 : 2) : remainingBurst;
             if (encounter != null && !encounter.TryBeginAttack(this, (count - 1) * enemyWeapon.fireRate + .2f)) return;
             if (remainingBurst == 0) remainingBurst = count;
             if (!enemyWeapon.Fire()) return;
             ShotsFired++;
             remainingBurst--; nextShotAt = Time.time + enemyWeapon.fireRate;
-            if (remainingBurst == 0) nextBurstAt = Time.time + (role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
+            if (remainingBurst == 0) nextBurstAt = Time.time + (HasShield ? 4.1f : role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
         }
         void SniperAttack(Transform muzzle)
         {
@@ -341,7 +427,7 @@ namespace FPSGame
             {
                 if (playerTransform == null) { var player = FindFirstObjectByType<PlayerController>(); playerTarget = player; if (player != null) playerTransform = player.transform; }
                 if (playerTransform != null) Notice(playerTransform.position, true, true);
-                if (isActiveAndEnabled && agent != null && agent.enabled && agent.isOnNavMesh)
+                if (!HasShield && isActiveAndEnabled && agent != null && agent.enabled && agent.isOnNavMesh)
                 {
                     Vector3 away = transform.position - TacticalTarget; away.y = 0;
                     Vector3 side = Vector3.Cross(Vector3.up, away.normalized) * strafeSign;
@@ -356,6 +442,7 @@ namespace FPSGame
         private void Die()
         {
             isDead = true;
+            if (shieldPlate != null) shieldPlate.GetComponent<Collider>().enabled = false;
             HideLaser();
             DungeonAudio.Current?.PlayAt(DungeonSound.BonesFall, transform.position + Vector3.up * .65f, .56f, 29, 1, 125);
             

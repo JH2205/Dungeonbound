@@ -75,7 +75,7 @@ public static partial class RogueliteBuilder
         game.rooms = new DungeonRoom[4];
         for (int i = 0; i < 4; i++) game.rooms[i] = BuildRoom(i, new Vector3(100, 0, i * 36), dungeon.transform);
         for (int i = 0; i < 3; i++) BuildCorridor(new Vector3(100, 0, 18 + i * 36), dungeon.transform);
-        game.returnPortal = Portal("귀환문", new Vector3(100, 0, 118), dungeon.transform, InteractionKind.Return, "탐험을 마치고 거점으로 귀환");
+        game.returnPortal = Portal("이동 포탈", new Vector3(100, 0, 118), dungeon.transform, InteractionKind.Return, "다음 깊이 또는 거점 귀환 선택");
         game.returnPortal.SetActive(false);
         var light = new GameObject("Moonlight").AddComponent<Light>();
         light.type = LightType.Directional; light.intensity = 1.3f; light.color = new Color(.88f, .92f, 1);
@@ -129,7 +129,7 @@ public static partial class RogueliteBuilder
             Proxy("Hub Boundary", new Vector3(side * 16, 2, 0), new Vector3(.8f, 4, 32), root);
             Proxy("Hub Boundary", new Vector3(0, 2, side * 16), new Vector3(32, 4, .8f), root);
         }
-        Stall(new Vector3(-7, 0, 5), root, InteractionKind.Shop, "무기 상점", "영구 무기 해금 · 80 / 140 / 200골드", "Skeleton_Rogue");
+        Stall(new Vector3(-7, 0, 5), root, InteractionKind.Shop, "무기 상점", "영구 무기 해금 · " + string.Join(" / ", RogueliteGame.WeaponPrices.Skip(1)) + "골드", "Skeleton_Rogue");
         Stall(new Vector3(7, 0, 5), root, InteractionKind.Upgrades, "유물 작업대", "체력 · 공격력 · 예비 탄약 강화", "Skeleton_Mage");
         Portal("유적 입구", new Vector3(0, 0, 12), root, InteractionKind.DungeonEntrance, "흑철 유적에 입장");
         Sign("잔불 거점", new Vector3(0, 4.2f, 15), new Vector2(11, 1.2f), 6, root);

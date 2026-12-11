@@ -31,9 +31,9 @@ namespace FPSGame
         public float postureCameraSpeed = 14f;
 
         [Header("Stamina")]
-        public float maxStamina = 100f;
-        public float dodgeStaminaCost = 35f;
-        public float sprintStaminaPerSecond = 18f;
+        public float maxStamina = 120f;
+        public float dodgeStaminaCost = 22f;
+        public float sprintStaminaPerSecond = 15f;
         public float staminaRecoveryPerSecond = 20f;
         public float staminaRecoveryDelay = 1.3f;
         public float sprintResumeStamina = 20f;
@@ -144,7 +144,7 @@ namespace FPSGame
             if (pointerLook) lookInput = Vector2.zero;
             ApplyCameraRotation();
             // 누르고 있는 동안 발사 시도. 발사 간격은 무기에서 확인
-            if (attackHeld && !IsDodging)
+            if (attackHeld)
             {
                 var weapon = WeaponManager.Instance != null ? WeaponManager.Instance.GetCurrentWeapon() : currentWeapon;
                 if (weapon != null) weapon.Fire();
@@ -233,7 +233,7 @@ namespace FPSGame
                 if (blocked) { IsDodging = false; horizontal = Vector3.zero; }
                 else
                 {
-                    if (!wasDodging) DungeonAudio.Current?.Play(DungeonSound.Dodge, .66f);
+                    if (!wasDodging) DungeonAudio.Current?.Play(DungeonSound.Dodge, .36f);
                     horizontal = dodgeDirection * rollSpeed;
                     lastDodgeMovementAt = Time.time;
                 }
@@ -271,7 +271,7 @@ namespace FPSGame
             {
                 hasStepOrigin = true;
                 stepDistance = 0;
-                sound.Play(DungeonSound.Land, Mathf.Lerp(.41f, .76f, Mathf.InverseLerp(1, 14, -verticalSpeed)));
+                sound.Play(DungeonSound.Land, Mathf.Lerp(.27f, .49f, Mathf.InverseLerp(1, 14, -verticalSpeed)));
                 return;
             }
             if (!IsGrounded || IsDodging || !hasStepOrigin)
@@ -281,11 +281,11 @@ namespace FPSGame
                 return;
             }
             stepDistance += travel.magnitude;
-            float stride = IsSprinting ? 1.92f : IsCrouching ? 1.12f : 1.55f;
+            float stride = IsSprinting ? 2.12f : IsCrouching ? 1.3f : 1.68f;
             if (stepDistance < stride) return;
             stepDistance %= stride;
             alternateStep = !alternateStep;
-            sound.Play(alternateStep ? DungeonSound.StepStoneA : DungeonSound.StepStoneB, IsSprinting ? .49f : IsCrouching ? .17f : .34f);
+            sound.Play(alternateStep ? DungeonSound.StepStoneA : DungeonSound.StepStoneB, IsSprinting ? .22f : IsCrouching ? .075f : .14f);
         }
 
         void SpendStamina(float amount)
@@ -375,14 +375,19 @@ namespace FPSGame
             ApplyCameraRotation();
         }
 
-        public void ResetForExpedition(Vector3 position, float direction)
+        public void ResetForExpedition(Vector3 position, float direction, bool refillVitals = true)
         {
             ClearControls();
             isDead = false;
             jumpConsumed = false;
             lastGroundedTime = float.NegativeInfinity;
-            currentHealth = maxHealth;
-            CurrentStamina = maxStamina; sprintExhausted = false; lastStaminaUse = float.NegativeInfinity;
+            if (refillVitals)
+            {
+                currentHealth = maxHealth;
+                CurrentStamina = maxStamina;
+                sprintExhausted = false;
+                lastStaminaUse = float.NegativeInfinity;
+            }
             nextDodgeAt = 0; IsCrouching = IsDodging = IsSprinting = false;
             capsule.height = standingHeight; capsule.center = standingCenter;
             if (playerCamera != null) playerCamera.localPosition = standingCameraPosition;

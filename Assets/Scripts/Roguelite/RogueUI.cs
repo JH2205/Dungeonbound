@@ -3,8 +3,6 @@ using UnityEngine.UI;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using TMPro;
-using System.Linq;
-using System.Collections.Generic;
 
 namespace FPSGame
 {
@@ -17,16 +15,24 @@ namespace FPSGame
         public WeaponManager weapons;
         public string OpenPanel { get; private set; } = "";
         public Button[] ActionButtons { get; private set; }
+        const float BottomHudMargin = 27;
+        const string DepthSelection = "depth";
         Canvas canvas;
-        RectTransform panel;
-        RectTransform mapRoot;
-        Button closeButton;
-        readonly Dictionary<int, Image> mapNodes = new Dictionary<int, Image>();
-        TextMeshProUGUI location, objective, wallet, vitality, staminaText, prompt, toast, panelTitle, panelInfo;
+        RectTransform panel, depthGrid;
+        Button closeButton, shopTab;
+        Button[] depthButtons;
+        TextMeshProUGUI[] depthStatuses;
+        TextMeshProUGUI shopTabLabel;
+        int modificationWeapon;
+        TextMeshProUGUI location, objective, wallet, vitality, prompt, toast, panelTitle, panelInfo;
         Slider staminaBar;
-        Image staminaFill;
         TextMeshProUGUI[] buttonLabels;
         float toastUntil;
+        (bool hub, int depth, DungeonRegion region) lastLocation;
+        (int current, float maximum) lastHealth = (-1, -1);
+        (bool hub, int unlock, DungeonRoom room, bool cleared, int remaining, int wave, int runGold,
+            ExpeditionReward relic, bool dodgeRound) lastObjective;
+        int lastWallet = -1;
         Color gold = new Color(.98f, .76f, .35f);
         Color muted = new Color(.64f, .73f, .8f);
         RogueliteGame Game => RogueliteGame.Instance;
@@ -48,31 +54,19 @@ namespace FPSGame
             objective.color = muted;
             wallet = Label(rect, "", new Vector2(-34, -25), new Vector2(340, 45), 29, new Vector2(1, 1), TextAlignmentOptions.Right);
             wallet.color = gold;
-            mapRoot = Box(rect, new Vector2(-34, -91), new Vector2(280, 230), new Vector2(1, 1), new Color(.03f, .05f, .08f, .85f));
-            mapRoot.name = "Dungeon Map"; mapRoot.gameObject.SetActive(false);
-            var healthBack = Box(rect, new Vector2(34, 94), new Vector2(260, 13), new Vector2(0, 0), new Color(.1f, .13f, .17f, .9f));
-            var fill = Box(healthBack, Vector2.zero, new Vector2(260, 13), new Vector2(0, .5f), new Color(.28f, .76f, .58f));
-            fill.anchorMin = Vector2.zero; fill.anchorMax = Vector2.one; fill.offsetMin = fill.offsetMax = Vector2.zero;
-            var slider = healthBack.gameObject.AddComponent<Slider>();
-            slider.fillRect = fill;
-            slider.minValue = 0; slider.maxValue = 1; slider.value = 1;
-            slider.interactable = false;
-            gameManager.healthSlider = slider;
-            vitality = Label(rect, "", new Vector2(34, 117), new Vector2(450, 35), 19, Vector2.zero);
-            staminaText = Label(rect, "", new Vector2(34, 69), new Vector2(600, 23), 15, Vector2.zero);
-            var staminaBack = Box(rect, new Vector2(34, 51), new Vector2(260, 9), Vector2.zero, new Color(.1f, .13f, .17f, .9f));
-            var staminaRect = Box(staminaBack, Vector2.zero, new Vector2(260, 9), new Vector2(0, .5f), new Color(.35f, .65f, .95f));
-            staminaRect.anchorMin = Vector2.zero; staminaRect.anchorMax = Vector2.one; staminaRect.offsetMin = staminaRect.offsetMax = Vector2.zero;
-            staminaFill = staminaRect.GetComponent<Image>();
-            staminaBar = staminaBack.gameObject.AddComponent<Slider>(); staminaBar.fillRect = staminaRect;
-            staminaBar.minValue = 0; staminaBar.maxValue = 1; staminaBar.value = 1; staminaBar.interactable = false;
-            Label(rect, "WASD 이동   SHIFT 달리기   C/CTRL 앉기   ALT 회피   SPACE 점프   E 상호작용   ESC 메뉴", new Vector2(34, 16), new Vector2(1310, 28), 14, Vector2.zero).color = muted;
-            var ammo = Label(rect, "", new Vector2(-34, 99), new Vector2(300, 45), 30, new Vector2(1, 0), TextAlignmentOptions.Right);
-            weapons.ammoText = ammo;
-            weapons.weaponNameText = Label(rect, "", new Vector2(-34, 58), new Vector2(300, 30), 18, new Vector2(1, 0), TextAlignmentOptions.Right);
+            BuildMapHUD(rect);
+            gameManager.healthSlider = BuildMeter(rect, "Health Gauge", BottomHudMargin + 40, new Color(.28f, .76f, .58f));
+            vitality = Label(rect, "", new Vector2(34, BottomHudMargin + 63), new Vector2(450, 35), 19, Vector2.zero);
+            vitality.name = "Health Label";
+            var staminaText = Label(rect, "스태미너", new Vector2(34, BottomHudMargin + 17), new Vector2(260, 22), 19, Vector2.zero);
+            staminaText.name = "Stamina Label";
+            staminaBar = BuildMeter(rect, "Stamina Gauge", BottomHudMargin, new Color(.35f, .65f, .95f));
+            weapons.ammoText = Label(rect, "", new Vector2(-34, BottomHudMargin + 45), new Vector2(300, 45), 30, new Vector2(1, 0), TextAlignmentOptions.Right);
+            weapons.weaponNameText = Label(rect, "", new Vector2(-34, BottomHudMargin + 4), new Vector2(300, 30), 18, new Vector2(1, 0), TextAlignmentOptions.Right);
             prompt = Label(rect, "", new Vector2(0, 160), new Vector2(950, 36), 23, new Vector2(.5f, 0), TextAlignmentOptions.Center);
             prompt.color = gold;
             toast = Label(rect, "", new Vector2(0, -133), new Vector2(1300, 50), 21, new Vector2(.5f, 1), TextAlignmentOptions.Center);
+            toast.name = "Notification";
             Label(rect, "+", Vector2.zero, new Vector2(30, 30), 23, new Vector2(.5f, .5f), TextAlignmentOptions.Center).color = new Color(1, 1, 1, .8f);
             var flash = Box(rect, Vector2.zero, Vector2.zero, new Vector2(.5f, .5f), Color.clear);
             flash.anchorMin = Vector2.zero; flash.anchorMax = Vector2.one; flash.offsetMin = flash.offsetMax = Vector2.zero;
@@ -105,11 +99,20 @@ namespace FPSGame
                 button.onClick.AddListener(() => Choose(index));
                 ActionButtons[i] = button;
             }
+            BuildDepthGrid();
             var closeRect = Box(panel, new Vector2(-46, 38), new Vector2(180, 46), new Vector2(1, 0), new Color(.23f, .25f, .28f));
             closeRect.GetComponent<Image>().raycastTarget = true;
             var close = closeRect.gameObject.AddComponent<Button>(); close.targetGraphic = closeRect.GetComponent<Image>(); closeButton = close;
             Label(closeRect, "닫기 · ESC", Vector2.zero, new Vector2(180, 46), 19, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
             close.onClick.AddListener(CancelPanel);
+            var tab = Box(panel, new Vector2(46, 38), new Vector2(207, 46), Vector2.zero, new Color(.19f, .31f, .38f));
+            tab.name = "Weapon Modification Tab";
+            var tabImage = tab.GetComponent<Image>();
+            tabImage.raycastTarget = true;
+            shopTab = tab.gameObject.AddComponent<Button>();
+            shopTab.targetGraphic = tabImage;
+            shopTabLabel = Label(tab, "", Vector2.zero, tab.sizeDelta, 19, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
+            shopTab.onClick.AddListener(() => { if (OpenPanel == "shop") ShowModificationList(); else ShowShop(); });
             HidePanel();
             BuildBossHUD(rect);
             if (FindFirstObjectByType<EventSystem>() == null)
@@ -124,28 +127,56 @@ namespace FPSGame
             if (Game == null || Game.Progress == null) return;
             UpdateBossHUD();
             bool hub = Game.State == ExpeditionState.Hub;
-            location.text = hub ? "잔불 거점" : "흑철 유적  /  깊이 " + Game.Rank;
-            wallet.text = Game.Progress.gold + "  GOLD";
-            vitality.text = "체력  " + Mathf.CeilToInt(Game.player.currentHealth) + " / " + Game.player.maxHealth;
-            var player = Game.player;
-            staminaBar.value = player.CurrentStamina / Mathf.Max(1, player.maxStamina);
-            staminaFill.color = player.CurrentStamina < player.dodgeStaminaCost ? new Color(.92f, .55f, .25f) : new Color(.35f, .65f, .95f);
-            string movement = player.IsDodging ? " · 회피 중" : player.IsCrouching ? " · 앉음" : player.IsSprinting ? " · 달리기" : "";
-            staminaText.text = "스태미너  " + Mathf.CeilToInt(player.CurrentStamina) + " / " + player.maxStamina + movement;
-            if (hub) objective.text = "무기 상점 · 영구 강화 · 유적 입구\n거점에서 체력과 탄약이 보충됩니다.";
-            else if (Game.ActiveRoomIndex >= 0)
+            var locationState = (hub, Game.Depth, Game.generator.Region);
+            if (locationState != lastLocation)
             {
-                var room = Game.rooms[Game.ActiveRoomIndex];
-                objective.text = (room.template == RoomTemplate.Antechamber ? "봉인의 전실 · 보급 후 봉인을 보고 E" : room.template == RoomTemplate.BossArena ? "보스 투기장 · " + (room.Cleared ? "귀환문을 이용하세요" : "공격 예고를 보고 대응하세요") : room.rewardRoom ? "보상방 · 상자에서 보상 하나 선택" : room.displayName + "  ·  " + (room.Cleared ? "정리 완료" : "남은 적 " + room.AliveCount))
-                    + "\n이번 탐험 +" + Game.RunGold + "골드  ·  사망해도 재화 보존";
-                if (Game.ActiveRelic != ExpeditionReward.None)
-                    objective.text += "\n유물 · " + ExpeditionRewards.Title(Game.ActiveRelic) + (Game.DodgeRoundReady ? "   강화탄 준비" : "");
+                lastLocation = locationState;
+                location.text = hub ? "잔불 거점" : (Game.generator.Layout?.RegionName ?? "흑철 유적")
+                    + "  /  깊이 " + Game.Depth + " / " + DungeonLayout.MaxDepth;
             }
-            mapRoot.gameObject.SetActive(!hub && !Game.Generating && !Game.CinematicActive && mapNodes.Count > 0);
-            foreach (var pair in mapNodes)
-                if (pair.Key < Game.rooms.Length) pair.Value.color = pair.Key == Game.ActiveRoomIndex ? gold : Game.rooms[pair.Key].Cleared ? new Color(.25f, .65f, .5f) : new Color(.25f, .33f, .4f);
-            if (Time.unscaledTime > toastUntil) toast.text = "";
-            if (OpenPanel == "shop" || OpenPanel == "upgrades") RefreshPanel();
+            if (lastWallet != Game.Progress.gold)
+            {
+                lastWallet = Game.Progress.gold;
+                wallet.text = lastWallet + "  GOLD";
+            }
+            var player = Game.player;
+            var health = (current: Mathf.CeilToInt(player.currentHealth), maximum: player.maxHealth);
+            if (health != lastHealth)
+            {
+                lastHealth = health;
+                vitality.text = "체력  " + health.current + " / " + health.maximum;
+            }
+            staminaBar.value = player.CurrentStamina / Mathf.Max(1, player.maxStamina);
+            UpdateObjective(hub);
+            if (Time.unscaledTime > toastUntil && toast.text.Length != 0) toast.text = "";
+            if (OpenPanel == "shop" || OpenPanel == "upgrades" || OpenPanel == "modList" || OpenPanel == "modWeapon") RefreshPanel();
+        }
+
+        void UpdateObjective(bool hub)
+        {
+            DungeonRoom room = !hub && Game.ActiveRoomIndex >= 0 ? Game.rooms[Game.ActiveRoomIndex] : null;
+            var status = (hub, Game.UnlockedDepth, room, room != null && room.Cleared, room != null ? room.AliveCount : 0,
+                room != null ? room.WaveNumber : 0, Game.RunGold, Game.ActiveRelic, Game.DodgeRoundReady);
+            if (status == lastObjective) return;
+            lastObjective = status;
+            if (hub)
+                objective.text = "입장 가능 · 깊이 " + (Game.UnlockedDepth == 1 ? "1" : "1~" + Game.UnlockedDepth)
+                    + "\n무기 상점 · 영구 강화 · 유적 입구";
+            else if (room != null)
+            {
+                string roomStatus = room.template switch
+                {
+                    RoomTemplate.Arrival => "탐험 시작방 · 앞 통로를 지나면 전투가 시작됩니다.",
+                    RoomTemplate.Antechamber => "봉인의 전실 · 보급 후 봉인을 보고 E",
+                    RoomTemplate.BossArena => room.Cleared ? room.displayName + " · 이동 포탈을 이용하세요" : room.displayName,
+                    _ when room.rewardRoom && room.Cleared => room.displayName + " · 상자에서 보상 하나 선택",
+                    _ => room.displayName + "  ·  " + room.Objective
+                };
+                string text = roomStatus + "\n미정산 골드  +" + Game.RunGold + "  ·  보스 포탈에서 정산";
+                if (Game.ActiveRelic != ExpeditionReward.None)
+                    text += "\n유물 · " + ExpeditionRewards.Title(Game.ActiveRelic) + (Game.DodgeRoundReady ? "   강화탄 준비" : "");
+                objective.text = text;
+            }
         }
 
         public void SetPrompt(string value) { if (prompt != null) prompt.text = value; }
@@ -153,60 +184,138 @@ namespace FPSGame
         void Show(string mode, string title, string description)
         {
             OpenPanel = mode;
-            panel.sizeDelta = new Vector2(820, mode == "result" ? 336 : 620);
-            closeButton.gameObject.SetActive(mode != "result");
+            panel.sizeDelta = new Vector2(820, mode == "result" ? 480 : 620);
+            closeButton.gameObject.SetActive(true);
             closeButton.interactable = true;
+            shopTab.gameObject.SetActive(mode == "shop" || mode == "modList" || mode == "modWeapon");
+            shopTabLabel.text = mode == "shop" ? "무기 개조" : "무기 상점";
             panel.parent.gameObject.SetActive(true);
             panelTitle.text = title;
             panelInfo.text = description;
-            foreach (var button in ActionButtons) { button.gameObject.SetActive(true); button.interactable = true; }
+            bool selectingDepth = mode == DepthSelection;
+            depthGrid.gameObject.SetActive(selectingDepth);
+            foreach (var button in ActionButtons) { button.gameObject.SetActive(!selectingDepth); button.interactable = true; }
             Game.SetOverlay(true);
-            if (mode == "shop" || mode == "upgrades" || mode == "pause" || mode == "reset")
+            if (selectingDepth || mode == "shop" || mode == "upgrades" || mode == "pause" || mode == "reset")
                 Game.Sound.Play(DungeonSound.MenuOpen, .39f);
             if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
         }
         public void HidePanel() { OpenPanel = ""; if (panel != null) panel.parent.gameObject.SetActive(false); }
+
+        void BuildDepthGrid()
+        {
+            depthGrid = Box(panel, new Vector2(46, -181), new Vector2(728, 340), new Vector2(0, 1), Color.clear);
+            depthGrid.name = "Depth Choices";
+            depthButtons = new Button[DungeonLayout.MaxDepth];
+            depthStatuses = new TextMeshProUGUI[DungeonLayout.MaxDepth];
+            for (int i = 0; i < depthButtons.Length; i++)
+            {
+                int depth = i + 1;
+                var row = Box(depthGrid, new Vector2(i % 2 * 374, -(i / 2) * 70), new Vector2(354, 60),
+                    new Vector2(0, 1), new Color(.125f, .183f, .238f));
+                row.name = "Depth " + depth;
+                var image = row.GetComponent<Image>();
+                image.raycastTarget = true;
+                var button = row.gameObject.AddComponent<Button>();
+                button.targetGraphic = image;
+                var colors = button.colors;
+                colors.highlightedColor = new Color(.82f, .91f, 1);
+                colors.selectedColor = new Color(.85f, .92f, 1);
+                colors.disabledColor = new Color(.56f, .62f, .69f, .78f);
+                button.colors = colors;
+                button.onClick.AddListener(() =>
+                {
+                    if (OpenPanel == DepthSelection) Game.BeginExpedition(depth);
+                });
+                string boss = BossEncounter.NameFor(DungeonLayout.BossAtDepth(depth));
+                Label(row, "깊이 " + depth + "  ·  " + boss, new Vector2(16, 0), new Vector2(247, 58), 19,
+                    new Vector2(0, .5f));
+                depthStatuses[i] = Label(row, "", new Vector2(-16, 0), new Vector2(72, 58), 17,
+                    new Vector2(1, .5f), TextAlignmentOptions.Right);
+                depthButtons[i] = button;
+            }
+        }
+
+        public void ShowDepthSelection()
+        {
+            if (Game.State != ExpeditionState.Hub || Game.Generating || Game.OverlayOpen) return;
+            int unlocked = Game.UnlockedDepth;
+            Show(DepthSelection, "탐험 깊이 선택", unlocked == DungeonLayout.MaxDepth
+                ? "입장할 깊이를 선택하세요." : "보스를 쓰러뜨리면 다음 깊이가 열립니다.");
+            for (int i = 0; i < depthButtons.Length; i++)
+            {
+                int depth = i + 1;
+                bool available = depth <= unlocked;
+                bool cleared = depth <= Game.Progress.highestClearedDepth;
+                depthButtons[i].interactable = available;
+                depthStatuses[i].text = cleared ? "클리어" : available ? "입장" : "잠김";
+                depthStatuses[i].color = cleared ? new Color(.48f, .83f, .71f) : available ? gold : muted;
+            }
+            if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(depthButtons[unlocked - 1].gameObject);
+        }
+
         public void ShowShop() { Show("shop", "떠돌이의 무기 상점", "구매한 무기는 영구 해금됩니다. 1~4키와 휠로 교체할 수 있습니다."); RefreshPanel(); }
+        void ShowModificationList()
+        {
+            Show("modList", "무기 개조", "보유한 무기에 개조 하나를 장착할 수 있습니다.");
+            RefreshPanel();
+        }
+
+        void ShowModificationWeapon(int weapon)
+        {
+            modificationWeapon = weapon;
+            Show("modWeapon", RogueliteGame.WeaponNames[weapon] + " 개조", "");
+            RefreshPanel();
+        }
+
         public void ShowUpgrades() { Show("upgrades", "유물 작업대", "영구 강화는 사망 후에도 유지됩니다. 각 항목은 최대 5단계입니다."); RefreshPanel(); }
         public void ShowTreasure()
         {
             Game.Sound.Play(DungeonSound.Chest, .57f);
-            Show("treasure", "오래된 보상 상자", "세 보상 중 하나를 선택하세요. 유물은 이번 탐험 동안 적용됩니다.");
+            Show("treasure", "오래된 보상 상자", "세 보상 중 하나를 선택하세요. 새 유물은 현재 유물을 교체합니다.");
             for (int i = 0; i < ActionButtons.Length; i++)
             {
                 bool available = i < Game.TreasureChoices.Length;
                 ActionButtons[i].gameObject.SetActive(available);
                 if (!available) continue;
                 var reward = Game.TreasureChoices[i];
-                buttonLabels[i].text = ExpeditionRewards.Title(reward) + "\n" + ExpeditionRewards.Description(reward);
+                buttonLabels[i].text = ExpeditionRewards.Title(reward) + "\n" + ExpeditionRewards.Description(reward, Game.Depth);
             }
         }
         public void ShowExpeditionResult(ExpeditionResult result)
         {
             Notify("");
-            Show("result", "유적 탐험 완료", "깊이 " + result.Depth + "   ·   " + result.Boss + " 격파\n획득 골드  +" + result.Gold + "      클리어 시간  " + result.ClearTime);
-            buttonLabels[0].text = "거점에서 계속     ESC";
-            ActionButtons[1].gameObject.SetActive(false);
+            bool deeper = result.Depth < DungeonLayout.MaxDepth;
+            Show("result", deeper ? "깊이 " + result.Depth + " 클리어" : "흑철 유적 완주", result.Boss + " 격파\n이 깊이에서 획득한 골드  +" + result.Gold
+                + "      클리어 시간  " + result.ClearTime);
+            if (deeper)
+                buttonLabels[0].text = "깊이 " + (result.Depth + 1) + "로 계속 탐험\n체력·탄약·유물과 미정산 골드를 가지고 내려갑니다.";
+            buttonLabels[deeper ? 1 : 0].text = "거점으로 귀환 · +" + Game.RunGold + "골드 정산\n유적 입구에서 해금한 깊이 선택";
+            ActionButtons[1].gameObject.SetActive(deeper);
             ActionButtons[2].gameObject.SetActive(false);
+        }
+        public void ShowSettlementError()
+        {
+            panelInfo.text = "골드를 저장하지 못했습니다. 잠시 후 귀환을 다시 선택해 주세요.";
         }
         public void ShowPause()
         {
             Show("pause", "잠시 쉬어가기", Game.LastResult);
             buttonLabels[0].text = "계속하기";
-            buttonLabels[1].text = "거점으로 귀환\n현재 골드와 영구 성장은 보존됩니다.";
+            buttonLabels[1].text = "거점으로 귀환\n이번 탐험에서 번 " + Game.RunGold + "골드 포기";
             ActionButtons[1].gameObject.SetActive(Game.IsPlaying);
             buttonLabels[2].text = "처음부터 시작\n골드·해금 무기·영구 강화를 초기화합니다.";
         }
         public void ShowDeath()
         {
-            Show("death", "탐험 종료", Game.LastResult + "\n거점에서 장비와 영구 강화를 준비해 다시 도전하세요.");
+            Show("death", "탐험 종료", Game.LastResult + "\n해금한 깊이는 거점에서 다시 선택할 수 있습니다.");
             buttonLabels[0].text = "거점으로 돌아가기     R / ENTER";
             buttonLabels[1].text = "처음부터 시작 · 진행 초기화";
             ActionButtons[2].gameObject.SetActive(false);
         }
         public void ShowResetConfirmation()
         {
-            Show("reset", "처음부터 시작할까요?", "현재 골드, 구매한 무기와 영구 강화가 초기화됩니다.\n100골드와 권총을 가지고 거점에서 다시 시작합니다.");
+            Show("reset", "처음부터 시작할까요?", "골드, 구매한 무기, 영구 강화, 깊이 해금 기록이 초기화됩니다.\n100골드와 권총을 가지고 거점에서 다시 시작합니다.");
             buttonLabels[0].text = "진행을 초기화하고 새 게임 시작";
             buttonLabels[1].text = "취소 · 현재 진행 유지";
             ActionButtons[2].gameObject.SetActive(false);
@@ -214,9 +323,11 @@ namespace FPSGame
         public void CancelPanel()
         {
             if (Game.Generating) return;
+            if (OpenPanel == "modWeapon") { ShowModificationList(); return; }
+            if (OpenPanel == "modList") { ShowShop(); return; }
             if (OpenPanel != "reset" && Game.State != ExpeditionState.Dead) Game.Sound.Play(DungeonSound.MenuClose, .34f);
             if (OpenPanel == "reset") { if (Game.State == ExpeditionState.Dead) ShowDeath(); else ShowPause(); }
-            else if (Game.State == ExpeditionState.Dead) Game.ReturnToHub(false);
+            else if (Game.State == ExpeditionState.Dead) Game.ReturnToHub();
             else Game.CloseOverlay();
         }
         public void ShowLoading()
@@ -225,28 +336,22 @@ namespace FPSGame
             foreach (var button in ActionButtons) button.gameObject.SetActive(false);
             closeButton.interactable = false;
         }
-        public void SetMap(DungeonLayout layout)
+        Slider BuildMeter(RectTransform parent, string name, float height, Color color)
         {
-            foreach (Transform child in mapRoot) { child.gameObject.SetActive(false); Destroy(child.gameObject); }
-            mapNodes.Clear();
-            if (layout == null) { mapRoot.gameObject.SetActive(false); return; }
-            Label(mapRoot, "유적 지도 · 금색은 현재 방", new Vector2(14, -8), new Vector2(250, 28), 14, new Vector2(0, 1));
-            float minX = layout.nodes.Min(n => n.cell.x), maxX = layout.nodes.Max(n => n.cell.x), minY = layout.nodes.Min(n => n.cell.y), maxY = layout.nodes.Max(n => n.cell.y);
-            float step = Mathf.Min(46, 190 / Mathf.Max(1, Mathf.Max(maxX - minX, maxY - minY)));
-            System.Func<DungeonNode, Vector2> point = n => new Vector2((n.cell.x - (minX + maxX) / 2) * step, (n.cell.y - (minY + maxY) / 2) * step - 8);
-            foreach (var node in layout.nodes) foreach (int next in node.neighbors.Where(i => i > node.index))
-            {
-                Vector2 a = point(node), b = point(layout.nodes[next]), delta = b - a;
-                var edge = Box(mapRoot, (a + b) / 2, new Vector2(delta.magnitude, 3), new Vector2(.5f, .5f), new Color(.35f, .4f, .47f));
-                edge.localRotation = Quaternion.Euler(0, 0, Mathf.Atan2(delta.y, delta.x) * Mathf.Rad2Deg);
-            }
-            foreach (var node in layout.nodes)
-            {
-                var box = Box(mapRoot, point(node), new Vector2(27, 27), new Vector2(.5f, .5f), muted);
-                string title = node.index == 0 ? "입" : node.exit ? "왕" : node.template == RoomTemplate.Antechamber ? "전" : node.template == RoomTemplate.Treasury ? "보" : node.template == RoomTemplate.Gallery ? "2F" : "";
-                Label(box, title, Vector2.zero, new Vector2(27, 27), 12, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
-                mapNodes[node.index] = box.GetComponent<Image>();
-            }
+            Vector2 size = new Vector2(260, 13);
+            var track = Box(parent, new Vector2(34, height), size, Vector2.zero, new Color(.1f, .13f, .17f, .9f));
+            track.name = name;
+            var fill = Box(track, Vector2.zero, size, new Vector2(0, .5f), color);
+            fill.anchorMin = Vector2.zero;
+            fill.anchorMax = Vector2.one;
+            fill.offsetMin = fill.offsetMax = Vector2.zero;
+            var slider = track.gameObject.AddComponent<Slider>();
+            slider.fillRect = fill;
+            slider.minValue = 0;
+            slider.maxValue = 1;
+            slider.value = 1;
+            slider.interactable = false;
+            return slider;
         }
         void RefreshPanel()
         {
@@ -260,6 +365,32 @@ namespace FPSGame
                     buttonLabels[i].text = RogueliteGame.WeaponNames[weapon] + "     " + (owned ? "보유 중 · 장착" : RogueliteGame.WeaponPrices[weapon] + "골드 · 구매")
                         + "\n" + (weapon == 1 ? "근거리 산탄 사격" : weapon == 2 ? "빠른 연속 사격" : "높은 단발 피해 · 우클릭 줌");
                     ActionButtons[i].interactable = owned || Game.Progress.gold >= RogueliteGame.WeaponPrices[weapon];
+                }
+            }
+            else if (OpenPanel == "modList")
+            {
+                for (int i = 0; i < ActionButtons.Length; i++)
+                {
+                    int weapon = i + 1;
+                    bool owned = Game.OwnsWeapon(weapon);
+                    buttonLabels[i].text = RogueliteGame.WeaponNames[weapon] + "\n"
+                        + (owned ? "장착 중 · " + WeaponModifications.Title(Game.ActiveModification(weapon)) : "무기 해금 후 개조 가능");
+                    ActionButtons[i].interactable = owned;
+                }
+            }
+            else if (OpenPanel == "modWeapon")
+            {
+                panelInfo.text = "보유 " + Game.Progress.gold + "골드 · 구매 후 거점에서 자유롭게 교체할 수 있습니다.";
+                for (int i = 0; i < ActionButtons.Length; i++)
+                {
+                    var mod = WeaponModifications.Option(modificationWeapon, i);
+                    bool equipped = mod == Game.ActiveModification(modificationWeapon);
+                    bool owned = Game.OwnsModification(modificationWeapon, mod);
+                    int price = WeaponModifications.Price(mod);
+                    buttonLabels[i].text = WeaponModifications.Title(mod) + "     "
+                        + (equipped ? "장착 중" : owned ? "장착" : price + "골드 · 구매 및 장착")
+                        + "\n" + WeaponModifications.Description(mod);
+                    ActionButtons[i].interactable = !equipped && (owned || Game.Progress.gold >= price);
                 }
             }
             else if (OpenPanel == "upgrades")
@@ -278,12 +409,18 @@ namespace FPSGame
         void Choose(int index)
         {
             if (OpenPanel == "shop") Game.BuyWeapon(index + 1);
+            else if (OpenPanel == "modList") ShowModificationWeapon(index + 1);
+            else if (OpenPanel == "modWeapon") Game.EquipModification(modificationWeapon, WeaponModifications.Option(modificationWeapon, index));
             else if (OpenPanel == "upgrades") Game.BuyUpgrade(index);
             else if (OpenPanel == "treasure") Game.ClaimTreasure(index);
-            else if (OpenPanel == "result") CancelPanel();
-            else if (OpenPanel == "death") { if (index == 0) Game.ReturnToHub(false); else ShowResetConfirmation(); }
+            else if (OpenPanel == "result")
+            {
+                if (index == 0 && Game.Depth < DungeonLayout.MaxDepth) Game.ContinueExpedition();
+                else Game.BankGoldAndReturnToHub();
+            }
+            else if (OpenPanel == "death") { if (index == 0) Game.ReturnToHub(); else ShowResetConfirmation(); }
             else if (OpenPanel == "reset") { if (index == 0) Game.ResetProgress(); else CancelPanel(); }
-            else if (OpenPanel == "pause") { if (index == 0) CancelPanel(); else if (index == 1) Game.ReturnToHub(false); else ShowResetConfirmation(); }
+            else if (OpenPanel == "pause") { if (index == 0) CancelPanel(); else if (index == 1) Game.ReturnToHub(); else ShowResetConfirmation(); }
         }
         RectTransform Box(Transform parent, Vector2 position, Vector2 size, Vector2 anchor, Color color)
         {

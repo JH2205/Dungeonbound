@@ -12,7 +12,7 @@ namespace FPSGame
     public partial class DungeonGenerator : MonoBehaviour
     {
         public DungeonPalette palette;
-        public Vector3 origin = new Vector3(300, 0, 100);
+        public Vector3 origin = new Vector3(1100, 0, 100);
         public DungeonLayout Layout { get; private set; }
         public DungeonRoom[] Rooms { get; private set; } = Array.Empty<DungeonRoom>();
         public Transform Entry { get; private set; }
@@ -21,11 +21,13 @@ namespace FPSGame
         public GameObject World { get; private set; }
         public bool NavigationVerified { get; private set; }
         public GameObject PrefabFor(EnemyRole role) => role == EnemyRole.Sniper ? palette.sniper : role == EnemyRole.Skirmisher ? palette.skirmisher : role == EnemyRole.Flanker ? palette.flanker : palette.rifleman;
+        int expeditionDepth;
 
-        public void Generate(int seed, int bossMask = DungeonLayout.AllBossKinds)
+        public void Generate(int seed, int depth = 1, BossKind? testBoss = null)
         {
             Clear();
-            Layout = DungeonLayout.Create(seed, bossMask);
+            Layout = DungeonLayout.Create(seed, depth, testBoss);
+            expeditionDepth = depth;
             NavigationVerified = false;
             World = new GameObject("Generated Dungeon " + seed);
             BossGeometry = new GameObject("Boss Navigation Geometry"); BossGeometry.transform.SetParent(World.transform);
@@ -37,13 +39,14 @@ namespace FPSGame
             Rooms = Layout.nodes.Select(BuildRoom).ToArray();
             foreach (var node in Layout.nodes)
                 foreach (int next in node.neighbors.Where(i => i > node.index)) BuildCorridor(node, Layout.nodes[next]);
-            var first = Layout.nodes[0];
+            var first = Layout.nodes[Layout.ArrivalIndex];
             Vector3 forward = (Center(Layout.nodes[first.neighbors[0]]) - Center(first)).normalized;
             float half = Mathf.Abs(forward.x) > .5f ? first.Size.x / 2 : first.Size.y / 2;
             Entry = Marker("Dungeon Entry", Center(first) - forward * (half - 5) + Vector3.up * .06f, World.transform);
             Entry.rotation = Quaternion.LookRotation(forward);
             ReturnPortal = BuildReturnPortal(Rooms[Rooms.Length - 1]);
             Boss.returnPortal = ReturnPortal;
+            BuildJungleMasonry();
             Physics.SyncTransforms();
             Surface.BuildNavMesh();
             BuildBossNavigation();
@@ -68,11 +71,30 @@ namespace FPSGame
                 World.SetActive(false);
                 if (Application.isPlaying) Destroy(World); else DestroyImmediate(World);
             }
-            World = null; Surface = null; Rooms = Array.Empty<DungeonRoom>();
+            foreach (var mesh in sceneryMeshes)
+            {
+                if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh);
+            }
+            sceneryMeshes.Clear();
+            ClearJungleMasonry();
+            if (regionGround != null)
+            {
+                if (Application.isPlaying) Destroy(regionGround); else DestroyImmediate(regionGround);
+                regionGround = null;
+            }
+            World = null;
+            Surface = null;
+            BossGeometry = null;
+            BossSurface = null;
+            Boss = null;
+            Entry = null;
+            ReturnPortal = null;
+            Layout = null;
+            Rooms = Array.Empty<DungeonRoom>();
             NavigationVerified = false;
         }
 
-        public Vector3 Center(DungeonNode node) => origin + (node.worldOverride ? new Vector3(node.worldCenter.x, 0, node.worldCenter.y) : new Vector3(node.cell.x * DungeonLayout.CellSize, 0, node.cell.y * DungeonLayout.CellSize));
+        public Vector3 Center(DungeonNode node) => origin + (node.worldOverride ? new Vector3(node.worldCenter.x, 0, node.worldCenter.y) : new Vector3(node.cell.x * Layout.CellSpacing, 0, node.cell.y * Layout.CellSpacing));
         public void ValidateDoorApproaches()
         {
             // 문 안쪽 6m는 넓게 비워 경사로나 엄폐물을 돌아서 입장하지 않게 함
@@ -84,8 +106,8 @@ namespace FPSGame
                     float half = Mathf.Abs(outward.x) > .5f ? node.Size.x / 2 : node.Size.y / 2;
                     Vector3 from = Center(node) + outward * (half - .6f) + Vector3.up * 1.2f;
                     var facing = Quaternion.LookRotation(-outward);
-                    if (Physics.BoxCast(from, new Vector3(2.5f, .9f, .05f), -outward, facing, 5.4f, 1, QueryTriggerInteraction.Ignore))
-                        throw new InvalidOperationException("문 앞 통행 공간이 막혔습니다: " + node.index + " -> " + next);
+                    if (Physics.BoxCast(from, new Vector3(2.5f, .9f, .05f), -outward, out var hit, facing, 5.4f, 1, QueryTriggerInteraction.Ignore))
+                        throw new InvalidOperationException($"문 앞 통행 공간이 막혔습니다: {node.index} -> {next} ({node.Title}, {hit.collider.name}, 시드 {Layout.seed})");
                 }
         }
         public void ValidateNavigation()
@@ -101,9 +123,12 @@ namespace FPSGame
                         throw new InvalidOperationException("방 사이 경로가 끊겼습니다: " + room.roomIndex + " -> " + next);
                 }
                 foreach (var spawn in room.tacticalSpawns)
-                    if (!NavMesh.SamplePosition(spawn.transform.position, out var at, .8f, NavMesh.AllAreas)
-                        || !NavMesh.CalculatePath(start.position, at.position, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete)
-                        throw new InvalidOperationException("생성 지점까지 이동할 수 없습니다: " + spawn.name);
+                {
+                    if (!NavMesh.SamplePosition(spawn.transform.position, out var at, .8f, NavMesh.AllAreas))
+                        throw new InvalidOperationException($"적 생성 지점의 이동 영역 누락: {room.template}/{spawn.name} {spawn.transform.localPosition}");
+                    if (!NavMesh.CalculatePath(start.position, at.position, NavMesh.AllAreas, path) || path.status != NavMeshPathStatus.PathComplete)
+                        throw new InvalidOperationException($"적 생성 지점까지 경로가 끊겼습니다: {room.template}/{spawn.name} {spawn.transform.localPosition} ({path.status})");
+                }
             }
         }
 
@@ -115,10 +140,25 @@ namespace FPSGame
             var room = root.AddComponent<DungeonRoom>();
             room.roomIndex = node.index; room.combatNumber = node.index + 1; room.rewardRoom = node.template == RoomTemplate.Treasury;
             room.displayName = node.Title; room.template = node.template; room.roomSize = size; room.connections = node.neighbors;
+            room.EliteReward = room.rewardRoom && expeditionDepth >= 6 && (Layout.seed & 1) == 0;
+            if (room.EliteReward) room.displayName = "정예 보물실";
+            else if (room.rewardRoom && expeditionDepth >= 3) room.displayName = "보급 보상실";
             var trigger = root.AddComponent<BoxCollider>(); trigger.isTrigger = true; trigger.center = Vector3.up * 3; trigger.size = new Vector3(size.x - 5, 7, size.y - 5);
             Floor(center, size.x, size.y, root.transform);
-            float height = node.template == RoomTemplate.Gallery ? 8 : node.template == RoomTemplate.Antechamber ? 7 : 5.8f;
-            Cube("Ceiling", center + Vector3.up * (height + .15f), new Vector3(size.x + 1, .3f, size.y + 1), palette.stone, root.transform).layer = 2;
+            float height = node.template switch
+            {
+                RoomTemplate.FungalCave => 8.8f,
+                RoomTemplate.FloodedCrypt => 7,
+                RoomTemplate.Gallery => 8,
+                RoomTemplate.Antechamber => 7,
+                RoomTemplate.Arrival => 6.4f,
+                RoomTemplate.DesertBasin or RoomTemplate.DesertRidge => 2.8f,
+                RoomTemplate.JungleBridge or RoomTemplate.JungleFork => 7.2f,
+                RoomTemplate.AshPass => 8.2f,
+                _ => 5.8f
+            };
+            if (Region == DungeonRegion.Ruins || node.template is RoomTemplate.Antechamber or RoomTemplate.Arrival)
+                Cube("Ceiling", center + Vector3.up * (height + .15f), new Vector3(size.x + 1, .3f, size.y + 1), palette.stone, root.transform).layer = 2;
             var fill = new GameObject("Room Fill Light").AddComponent<Light>();
             fill.transform.SetParent(root.transform); fill.transform.position = center + Vector3.up * (height - 1);
             fill.type = LightType.Point; fill.range = Mathf.Max(size.x, size.y); fill.intensity = 2;
@@ -144,22 +184,46 @@ namespace FPSGame
                 var chest = Prop(palette.chest, center + Vector3.forward * 2, new Vector3(3, 1.8f, 2), 0, root.transform, true);
                 var item = chest.AddComponent<RogueInteractable>(); item.kind = InteractionKind.Treasure; item.prompt = "보상 상자 열기"; item.focusOffset = Vector3.up * 1.1f;
                 Prop(palette.coins, center + new Vector3(-2.5f, 0, 2), Vector3.one * 1.2f, 0, root.transform);
-                room.tacticalSpawns = Array.Empty<TacticalSpawn>();
+                if (room.EliteReward) BuildEliteGuards(room);
+                else room.tacticalSpawns = Array.Empty<TacticalSpawn>();
             }
-            else if (node.template != RoomTemplate.Antechamber) BuildEncounter(node, room);
-            Sign(node.Title, center + new Vector3(0, height - .8f, size.y / 2 - .5f), root.transform);
+            else if (node.template == RoomTemplate.FungalCave || node.template == RoomTemplate.FloodedCrypt)
+                BuildSceneryEncounter(node, room, fill);
+            else if (node.template == RoomTemplate.Antechamber)
+                BuildAntechamberSupply(room, Layout.nodes[^1].forward);
+            else if (node.template == RoomTemplate.Arrival)
+                DressArrivalRoom(node, room, fill);
+            else if (node.template >= RoomTemplate.DesertBasin)
+                BuildRegionEncounter(node, room);
+            else BuildEncounter(node, room);
+            if (node.template == RoomTemplate.Gallery && expeditionDepth >= 6)
+                room.displayName = "상하 협공 회랑";
+            if (node.template != RoomTemplate.Arrival)
+            {
+                DressRegionRoom(room, fill);
+                Sign(room.displayName, center + new Vector3(0, height - .8f, size.y / 2 - .5f), root.transform);
+            }
             return room;
+        }
+
+        void DressArrivalRoom(DungeonNode node, DungeonRoom room, Light fill)
+        {
+            Vector3 center = room.transform.position;
+            Vector3 forward = (Center(Layout.nodes[node.neighbors[0]]) - center).normalized;
+            var facing = Quaternion.LookRotation(forward);
+            fill.color = new Color(.69f, .82f, 1);
+            fill.intensity = 2.55f;
+            var label = Sign("전투 구역", center + forward * 8.46f + Vector3.up * 5.34f, room.transform);
+            label.transform.rotation = facing;
+            label.fontSize = 3.25f;
         }
 
         void BuildEncounter(DungeonNode node, DungeonRoom room)
         {
             var parent = room.transform; Vector3 c = parent.position; Vector2 size = node.Size;
             var spawns = new List<TacticalSpawn>();
-            Action<EnemyRole, Vector3, Vector3[]> spawn = (role, p, points) =>
-            {
-                var marker = Marker(role.ToString(), c + p, parent).gameObject.AddComponent<TacticalSpawn>(); marker.role = role;
-                marker.positions = points.Select((v, i) => Marker(role + " position " + i, c + v, parent)).ToArray(); spawns.Add(marker);
-            };
+            void spawn(EnemyRole role, Vector3 position, Vector3[] points) =>
+                spawns.Add(AddTacticalSpawn(parent, role, position, points));
             if (node.template == RoomTemplate.Gallery)
             {
                 Cube("Balcony", c + new Vector3(0, 3.4f, 15), new Vector3(34, .4f, 6.1f), palette.stone, parent);
@@ -177,7 +241,8 @@ namespace FPSGame
                 Cover(c + new Vector3(-5, 0, 1), parent); Cover(c + new Vector3(5, 0, 1), parent);
                 var groundPositions = new[] { new Vector3(-10, .05f, -6), new Vector3(10, .05f, -6), new Vector3(-10, .05f, 7), new Vector3(10, .05f, 7) };
                 spawn(EnemyRole.Flanker, new Vector3(-9, .05f, 5), groundPositions);
-                spawn(EnemyRole.Skirmisher, new Vector3(9, .05f, 3), groundPositions);
+                spawn(expeditionDepth >= 6 ? EnemyRole.Flanker : EnemyRole.Skirmisher,
+                    new Vector3(9, .05f, 3), groundPositions);
                 spawn(EnemyRole.Rifleman, new Vector3(-7, .05f, -6), groundPositions);
                 spawn(EnemyRole.Rifleman, new Vector3(7, .05f, -6), groundPositions);
             }
@@ -199,7 +264,8 @@ namespace FPSGame
                     spawn(EnemyRole.Skirmisher, lane[2], lane);
                 }
                 spawn(EnemyRole.Rifleman, new Vector3(-5, .05f, 9), GroundPoints(size));
-                spawn(EnemyRole.Flanker, new Vector3(5, .05f, -9), GroundPoints(size));
+                spawn(expeditionDepth >= 3 ? EnemyRole.Shield : EnemyRole.Flanker,
+                    new Vector3(5, .05f, -9), GroundPoints(size));
             }
             else if (node.template == RoomTemplate.PillarCourt)
             {
@@ -209,7 +275,7 @@ namespace FPSGame
                 int side = ((Layout.seed + node.index) & 1) == 0 ? -1 : 1;
                 spawn(EnemyRole.Flanker, new Vector3(side * 9, .05f, -6), corners);
                 spawn(EnemyRole.Flanker, new Vector3(-side * 9, .05f, 6), corners);
-                spawn(EnemyRole.Flanker, new Vector3(0, .05f, 5), corners);
+                spawn(expeditionDepth >= 3 ? EnemyRole.Shield : EnemyRole.Flanker, new Vector3(0, .05f, 5), corners);
                 spawn(EnemyRole.Rifleman, new Vector3(-side * 9, .05f, -7), corners);
                 spawn(EnemyRole.Rifleman, new Vector3(side * 9, .05f, 8), corners);
             }
@@ -225,9 +291,28 @@ namespace FPSGame
                 spawn(EnemyRole.Rifleman, new Vector3(5, .05f, 7), approaches);
                 spawn(EnemyRole.Skirmisher, new Vector3(8, .05f, 7), approaches);
             }
-            spawn(EnemyRole.Flanker, new Vector3(-3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumRank = 3;
-            spawn(EnemyRole.Rifleman, new Vector3(3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumRank = 5;
+            spawn(EnemyRole.Flanker, new Vector3(-3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumDepth = 3;
+            spawn(EnemyRole.Rifleman, new Vector3(3, .05f, -size.y / 2 + 6), GroundPoints(size)); spawns.Last().minimumDepth = 5;
+            spawn(EnemyRole.Skirmisher, new Vector3(size.x * .31f, .05f, -size.y * .28f), GroundPoints(size)); spawns.Last().minimumDepth = 8;
             room.tacticalSpawns = spawns.ToArray();
+        }
+
+        void BuildEliteGuards(DungeonRoom room)
+        {
+            var parent = room.transform;
+            var positions = new[] { new Vector3(-5, .05f, -4), new Vector3(5, .05f, -4), new Vector3(-5, .05f, 4), new Vector3(5, .05f, 4) };
+            // 24m 방의 좌우 출입문 앞 6m까지 비워 둔다.
+            Cover(parent.position + new Vector3(-3.9f, 0, 0), parent);
+            Cover(parent.position + new Vector3(3.9f, 0, 0), parent);
+            var points = positions.Select(point => Marker("Elite Cover", parent.position + point, parent)).ToArray();
+            var roles = new[] { EnemyRole.Shield, EnemyRole.Flanker, EnemyRole.Rifleman };
+            room.tacticalSpawns = roles.Select((role, i) =>
+            {
+                var spawn = Marker(role.ToString(), points[i].position, parent).gameObject.AddComponent<TacticalSpawn>();
+                spawn.role = role;
+                spawn.positions = points;
+                return spawn;
+            }).ToArray();
         }
 
         Vector3[] GroundPoints(Vector2 size) => new[] { new Vector3(-size.x / 2 + 5, .05f, -5), new Vector3(size.x / 2 - 5, .05f, -5), new Vector3(-size.x / 2 + 5, .05f, 5), new Vector3(size.x / 2 - 5, .05f, 5) };
@@ -252,9 +337,16 @@ namespace FPSGame
             float half = (horizontal ? size.y : size.x) / 2;
             float width = horizontal ? size.x : size.y;
             Vector3 wallCenter = c + direction * half;
+            var template = parent.GetComponent<DungeonRoom>().template;
+            if (template is RoomTemplate.DesertBasin or RoomTemplate.DesertRidge or RoomTemplate.AshPass)
+            {
+                RockBoundary(wallCenter, width, height, horizontal, port, parent, template == RoomTemplate.AshPass);
+                if (port) gates.Add(Gate(wallCenter, horizontal, parent, 6, template == RoomTemplate.AshPass ? 4.5f : 2.8f));
+                return;
+            }
             if (port)
             {
-                bool wide = parent.GetComponent<DungeonRoom>().template == RoomTemplate.Antechamber;
+                bool wide = template == RoomTemplate.Antechamber;
                 float doorWidth = wide ? 8 : 6, doorHeight = wide ? 6 : 4.5f;
                 float length = width / 2 - doorWidth / 2;
                 foreach (int sign in new[] { -1, 1 }) WallSegment(wallCenter + tangent * sign * (doorWidth / 2 + length / 2), length, height, horizontal, parent);
@@ -285,7 +377,8 @@ namespace FPSGame
             float corridorWidth = bossLink ? 8 : 6, corridorHeight = bossLink ? 6 : 4.5f;
             var root = new GameObject("Corridor " + a.index + " - " + b.index); root.transform.SetParent(bossLink ? BossGeometry.transform : World.transform);
             Floor(center, horizontal ? length : corridorWidth, horizontal ? corridorWidth : length, root.transform);
-            Cube("Corridor Ceiling", center + Vector3.up * (corridorHeight + .15f), horizontal ? new Vector3(length, .3f, corridorWidth + .8f) : new Vector3(corridorWidth + .8f, .3f, length), palette.stone, root.transform).layer = 2;
+            if (Region == DungeonRegion.Ruins || bossLink || a.template == RoomTemplate.Arrival || b.template == RoomTemplate.Arrival)
+                Cube("Corridor Ceiling", center + Vector3.up * (corridorHeight + .15f), horizontal ? new Vector3(length, .3f, corridorWidth + .8f) : new Vector3(corridorWidth + .8f, .3f, length), palette.stone, root.transform).layer = 2;
             Vector3 side = Vector3.Cross(Vector3.up, direction);
             for (int sign = -1; sign <= 1; sign += 2)
             {
@@ -304,10 +397,10 @@ namespace FPSGame
             var obstacle = root.AddComponent<NavMeshObstacle>(); obstacle.shape = NavMeshObstacleShape.Box; obstacle.center = collider.center; obstacle.size = collider.size; obstacle.carving = true;
             for (int i = -4; i <= 4; i++)
             {
-                var bar = Cube("Bar", p, new Vector3(.14f, 4.5f, .16f), palette.iron, root.transform, false);
-                bar.transform.localPosition = new Vector3(i * .65f, 2.25f, 0); bar.transform.localRotation = Quaternion.identity;
+                var bar = Cube("Bar", p, new Vector3(.14f, height, .16f), palette.iron, root.transform, false);
+                bar.transform.localPosition = new Vector3(i * width * .10833f, height / 2, 0); bar.transform.localRotation = Quaternion.identity;
             }
-            var seal = Cube("Seal", p, new Vector3(6, .1f, .2f), palette.seal, root.transform, false); seal.transform.localPosition = Vector3.up * 2.25f; seal.transform.localRotation = Quaternion.identity;
+            var seal = Cube("Seal", p, new Vector3(width, .1f, .2f), palette.seal, root.transform, false); seal.transform.localPosition = Vector3.up * (height / 2); seal.transform.localRotation = Quaternion.identity;
             root.SetActive(false); return root;
         }
 
@@ -316,7 +409,7 @@ namespace FPSGame
             var root = new GameObject("Return Portal");
             var frame = root.transform;
             frame.SetParent(room.transform);
-            frame.SetPositionAndRotation(Boss.Local(new Vector3(0, 0, 32)), Boss.facing);
+            frame.SetPositionAndRotation(Boss.Local(new Vector3(0, 0, Boss.HasOpenArena ? 43 : 32)), Boss.facing);
 
             var arch = new GameObject("Stone Portal Arch", typeof(MeshFilter), typeof(MeshRenderer));
             arch.transform.SetParent(frame, false);
@@ -349,9 +442,9 @@ namespace FPSGame
             root.AddComponent<ReturnPortalVisual>().Configure(renderer, light);
             var item = root.AddComponent<RogueInteractable>();
             item.kind = InteractionKind.Return;
-            item.prompt = "유적을 정리하고 귀환";
+            item.prompt = expeditionDepth == DungeonLayout.MaxDepth ? "탐험 정산 후 거점 귀환" : "다음 깊이 또는 거점 귀환 선택";
             item.focusOffset = Vector3.up * 1.7f;
-            Sign("귀환문", frame.TransformPoint(new Vector3(0, 4.95f, -.28f)), frame);
+            Sign("이동 포탈", frame.TransformPoint(new Vector3(0, 4.95f, -.28f)), frame);
             frame.GetChild(frame.childCount - 1).rotation = frame.rotation;
             root.SetActive(false);
             return root;
@@ -359,17 +452,26 @@ namespace FPSGame
 
         void Floor(Vector3 p, float width, float depth, Transform parent)
         {
+            if (Region == DungeonRegion.Desert || Region == DungeonRegion.Ash)
+            {
+                var floor = Cube(Region == DungeonRegion.Desert ? "Sand Court Floor" : "Ash Court Floor",
+                    p - Vector3.up * .25f, new Vector3(width, .5f, depth), palette.stone, parent);
+                DressRegionGround(floor, width, depth);
+                return;
+            }
             Proxy("Floor", p - Vector3.up * .25f, new Vector3(width, .5f, depth), parent);
             int nx = Mathf.CeilToInt(width / 5), nz = Mathf.CeilToInt(depth / 5);
             for (int x = 0; x < nx; x++) for (int z = 0; z < nz; z++)
                 Prop(palette.floor, p + new Vector3(-width / 2 + width / nx * (x + .5f), -.18f, -depth / 2 + depth / nz * (z + .5f)), new Vector3(width / nx, .18f, depth / nz), 0, parent);
         }
 
-        GameObject Prop(GameObject source, Vector3 p, Vector3 size, float yaw, Transform parent, bool solid = false)
+        GameObject Prop(GameObject source, Vector3 p, Vector3 size, float yaw, Transform parent, bool solid = false,
+            bool preserveSourceMaterials = false)
         {
             var root = new GameObject(source.name); root.transform.SetParent(parent); root.transform.position = p;
             var model = Instantiate(source, root.transform); model.transform.localPosition = Vector3.zero;
-            foreach (var renderer in model.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial = palette.atlas;
+            if (!preserveSourceMaterials)
+                foreach (var renderer in model.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial = palette.atlas;
             var renderers = model.GetComponentsInChildren<Renderer>(); var bounds = renderers[0].bounds;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             model.transform.localScale = Vector3.Scale(model.transform.localScale, new Vector3(size.x / bounds.size.x, size.y / bounds.size.y, size.z / bounds.size.z));
@@ -377,6 +479,10 @@ namespace FPSGame
             model.transform.position += new Vector3(p.x - bounds.center.x, p.y - bounds.min.y, p.z - bounds.center.z);
             root.transform.rotation = Quaternion.Euler(0, yaw, 0);
             if (solid) { var collider = root.AddComponent<BoxCollider>(); collider.center = Vector3.up * size.y / 2; collider.size = size; }
+            if (!preserveSourceMaterials && Region != DungeonRegion.Ruins
+                && (source == palette.wall || source == palette.floor || source == palette.column)
+                && !CollectJungleMasonry(source, parent, root, renderers))
+                TintRegionProp(renderers);
             return root;
         }
         void Torch(Vector3 point, Vector3 inward, Transform parent)
@@ -392,6 +498,8 @@ namespace FPSGame
         GameObject Cube(string name, Vector3 p, Vector3 size, Material material, Transform parent, bool collider = true)
         {
             var root = GameObject.CreatePrimitive(PrimitiveType.Cube); root.name = name; root.transform.SetParent(parent); root.transform.position = p; root.transform.localScale = size; root.GetComponent<Renderer>().sharedMaterial = material;
+            if (material == palette.stone && Region != DungeonRegion.Ruins)
+                TintScenery(root, RegionMasonry, .23f);
             if (!collider)
             {
                 var component = root.GetComponent<Collider>(); component.enabled = false;
@@ -401,10 +509,11 @@ namespace FPSGame
         }
         void Proxy(string name, Vector3 p, Vector3 size, Transform parent) { var root = Cube(name, p, size, palette.stone, parent); root.GetComponent<Renderer>().enabled = false; }
         Transform Marker(string name, Vector3 p, Transform parent) { var root = new GameObject(name).transform; root.SetParent(parent); root.position = p; return root; }
-        void Sign(string title, Vector3 p, Transform parent)
+        TextMeshPro Sign(string title, Vector3 p, Transform parent)
         {
             var text = new GameObject(title).AddComponent<TextMeshPro>(); text.transform.SetParent(parent); text.transform.position = p;
             text.font = palette.font; text.fontSize = 4; text.text = title; text.alignment = TextAlignmentOptions.Center; text.color = new Color(1, .8f, .4f); text.rectTransform.sizeDelta = new Vector2(14, 1.2f);
+            return text;
         }
     }
 }

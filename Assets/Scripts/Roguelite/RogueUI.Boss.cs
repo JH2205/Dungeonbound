@@ -8,8 +8,9 @@ namespace FPSGame
     {
         RectTransform bossHUD, cinemaRoot, cinemaSkipFill;
         Image cinemaFade;
-        Slider bossHP;
-        TextMeshProUGUI bossTitle, bossAction, cinemaName;
+        Slider bossHP, crimsonHP, ivoryHP;
+        RectTransform twinMeters;
+        TextMeshProUGUI bossTitle, cinemaName;
         GameObject[] regularHUD;
         bool wasIntro;
         void BuildBossHUD(RectTransform root)
@@ -17,13 +18,13 @@ namespace FPSGame
             var list = new System.Collections.Generic.List<GameObject>();
             foreach (Transform child in root) if (child != panel.parent) list.Add(child.gameObject);
             regularHUD = list.ToArray();
-            bossHUD = Box(root, new Vector2(0, -25), new Vector2(590, 90), new Vector2(.5f, 1), new Color(.02f,.025f,.04f,.7f));
+            bossHUD = Box(root, new Vector2(0, -25), new Vector2(590, 59), new Vector2(.5f, 1), new Color(.02f,.025f,.04f,.7f));
+            bossHUD.name = "Boss HUD";
             bossTitle = Label(bossHUD, "", new Vector2(0, -4), new Vector2(580, 28), 22, new Vector2(.5f, 1), TextAlignmentOptions.Center);
-            var back = Box(bossHUD, new Vector2(0, -36), new Vector2(540, 13), new Vector2(.5f, 1), new Color(.15f,.07f,.07f));
-            var fill = Box(back, Vector2.zero, new Vector2(540, 13), new Vector2(0,.5f), new Color(.8f,.15f,.15f));
-            fill.anchorMin = Vector2.zero; fill.anchorMax = Vector2.one; fill.offsetMin = fill.offsetMax = Vector2.zero;
-            bossHP = back.gameObject.AddComponent<Slider>(); bossHP.fillRect = fill; bossHP.minValue = 0; bossHP.maxValue = 1; bossHP.interactable = false;
-            bossAction = Label(bossHUD, "", new Vector2(0, 5), new Vector2(580, 30), 16, new Vector2(.5f,0), TextAlignmentOptions.Center);
+            bossHP = BossMeter(bossHUD, 0, 540, new Color(.8f, .15f, .15f));
+            twinMeters = Box(bossHUD, Vector2.zero, new Vector2(590, 59), new Vector2(.5f, 1), Color.clear);
+            crimsonHP = BossMeter(twinMeters, -136, 262, BossBrain.Crimson);
+            ivoryHP = BossMeter(twinMeters, 136, 262, BossBrain.Ivory);
             bossHUD.gameObject.SetActive(false);
             cinemaRoot = Box(root, Vector2.zero, Vector2.zero, new Vector2(.5f,.5f), Color.clear);
             cinemaRoot.name = "Boss Cinematic"; cinemaRoot.anchorMin = Vector2.zero; cinemaRoot.anchorMax = Vector2.one; cinemaRoot.offsetMin = cinemaRoot.offsetMax = Vector2.zero;
@@ -42,6 +43,17 @@ namespace FPSGame
             // 메뉴는 컷신 위에서 동작
             panel.parent.SetAsLastSibling();
         }
+
+        Slider BossMeter(RectTransform parent, float x, float width, Color tint)
+        {
+            var back = Box(parent, new Vector2(x, -36), new Vector2(width, 13), new Vector2(.5f, 1), new Color(.15f, .07f, .07f));
+            var fill = Box(back, Vector2.zero, new Vector2(width, 13), new Vector2(0, .5f), tint);
+            fill.anchorMin = Vector2.zero; fill.anchorMax = Vector2.one; fill.offsetMin = fill.offsetMax = Vector2.zero;
+            var meter = back.gameObject.AddComponent<Slider>();
+            meter.fillRect = fill; meter.minValue = 0; meter.maxValue = 1; meter.interactable = false;
+            return meter;
+        }
+
         void UpdateBossHUD()
         {
             var encounter = Game.generator != null ? Game.generator.Boss : null;
@@ -61,9 +73,19 @@ namespace FPSGame
             bossHUD.gameObject.SetActive(fighting);
             if (fighting && encounter.Health != null)
             {
-                bossHP.value = encounter.Health.Current / encounter.Health.Maximum;
-                bossTitle.text = encounter.BossName + (encounter.Actor.PhaseTwo ? "  ·  2단계" : "");
-                bossAction.text = encounter.Actor.ActionName;
+                bool twins = encounter.SecondaryActor != null;
+                bossHP.gameObject.SetActive(!twins);
+                twinMeters.gameObject.SetActive(twins);
+                float health = encounter.Health.Current / encounter.Health.Maximum;
+                if (twins)
+                {
+                    var ivory = encounter.SecondaryActor.health;
+                    crimsonHP.value = health;
+                    ivoryHP.value = ivory.Current / ivory.Maximum;
+                }
+                else bossHP.value = health;
+                bool secondPhase = twins ? encounter.Health.Dead || encounter.SecondaryActor.health.Dead : encounter.Actor.PhaseTwo;
+                bossTitle.text = encounter.BossName + (secondPhase ? "  ·  2단계" : "");
             }
         }
     }

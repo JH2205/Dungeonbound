@@ -51,15 +51,16 @@ namespace FPSGame
 
         private float nextTimeToFire = 0f;
         private float nextDryClick;
+        private float muzzleFlashEndsAt;
         private Vector3 originalWeaponPosition;
         private bool isReloading = false;
+        private Coroutine reloadRoutine;
         private bool poseCached;
-        private PlayerController ownerPlayer;
+        readonly RaycastHit[] shotHits = new RaycastHit[24];
 
         void Awake()
         {
             CachePose();
-            ownerPlayer = GetComponentInParent<PlayerController>();
             currentClip = magazineSize;
             currentReserve = maxReserveAmmo;
         }
@@ -96,6 +97,9 @@ namespace FPSGame
         void OnDisable()
         {
             isReloading = false;
+            if (muzzleFlashLight != null) muzzleFlashLight.enabled = false;
+            if (reloadRoutine != null) StopCoroutine(reloadRoutine);
+            reloadRoutine = null;
             if (weaponHolder != null)
             {
                 weaponHolder.localPosition = originalWeaponPosition;
@@ -106,6 +110,8 @@ namespace FPSGame
         // 반동 복귀
         void Update()
         {
+            if (muzzleFlashLight != null && muzzleFlashLight.enabled && Time.time >= muzzleFlashEndsAt)
+                muzzleFlashLight.enabled = false;
             if (weaponHolder != null && !isReloading && weaponHolder.localPosition != originalWeaponPosition)
             {
                 weaponHolder.localPosition = Vector3.Lerp(weaponHolder.localPosition, originalWeaponPosition, Time.deltaTime * recoilRecoverSpeed);
@@ -115,7 +121,6 @@ namespace FPSGame
         // 탄약과 발사 간격을 확인하고, 레이캐스트 또는 발사체로 공격
         public bool Fire()
         {
-            if (isPlayerWeapon && ownerPlayer != null && ownerPlayer.IsDodging) return false;
             if (isPlayerWeapon && RogueliteGame.Instance != null && !RogueliteGame.Instance.CanShoot) return false;
             if (isPlayerWeapon)
             {
@@ -148,7 +153,7 @@ namespace FPSGame
                 }
             }
 
-            StartCoroutine(PlayMuzzleFlash());
+            PlayMuzzleFlash();
             ApplyRecoil();
 
             if (audioSource != null && shotSound != null)
@@ -174,17 +179,23 @@ namespace FPSGame
 
             var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
             if (expedition != null) expedition.ReportPlayerShot(rayOrigin);
-            float shotDamage = damage * (expedition != null ? expedition.ConsumeShotBonus() : 1);
-            float weakPointMultiplier = expedition != null ? expedition.WeakPointMultiplier(this) : 1;
+            var mod = expedition != null ? expedition.ActiveModification(this) : WeaponModification.Standard;
+            float shotDamage = damage * (expedition != null ? expedition.ConsumeShotBonus(mod) : 1);
+            float weakPointMultiplier = expedition != null ? expedition.WeakPointMultiplier(this, mod) : 1;
+            float shotSpread = mod == WeaponModification.FocusedChoke ? spreadAngle * .65f : spreadAngle;
 
+            var sound = DungeonAudio.Current;
             bool hitAnyEnemy = false;
             bool hitWeakPoint = false;
+            bool armoredImpact = false;
+            Vector3 enemyImpact = default;
+            Vector3? surfaceImpact = null, shieldImpact = null;
 
             if (useProjectiles)
             {
                 for (int i = 0; i < pelletsCount; i++)
                 {
-                    Vector3 spreadDir = GetDirectionWithSpread(rayDirection);
+                    Vector3 spreadDir = GetDirectionWithSpread(rayDirection, shotSpread);
                     LaunchProjectile(rayOrigin, spreadDir, shotDamage, weakPointMultiplier);
                 }
             }
@@ -193,44 +204,63 @@ namespace FPSGame
                 // 자신을 제외한 첫 충돌 대상을 거리순으로 확인
                 for (int i = 0; i < pelletsCount; i++)
                 {
-                    Vector3 spreadDir = GetDirectionWithSpread(rayDirection);
+                    Vector3 spreadDir = GetDirectionWithSpread(rayDirection, shotSpread);
                     Vector3 targetPoint = rayOrigin + spreadDir * range;
 
                     // 방 감지 영역과 아이템 트리거는 총알을 막지 않음
-                    RaycastHit[] hits = Physics.RaycastAll(rayOrigin, spreadDir, range, ~0, QueryTriggerInteraction.Ignore);
-                    System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+                    int hitCount = Physics.RaycastNonAlloc(rayOrigin, spreadDir, shotHits, range, ~0, QueryTriggerInteraction.Ignore);
+                    var hits = shotHits;
+                    if (hitCount == hits.Length)
+                    {
+                        hits = Physics.RaycastAll(rayOrigin, spreadDir, range, ~0, QueryTriggerInteraction.Ignore);
+                        hitCount = hits.Length;
+                    }
 
                     bool hitValid = false;
                     RaycastHit validHit = default;
+                    float nearest = float.PositiveInfinity;
 
-                    foreach (var h in hits)
+                    var shooterRoot = transform.root;
+                    for (int index = 0; index < hitCount; index++)
                     {
+                        var h = hits[index];
+                        if (h.distance >= nearest) continue;
                         if (h.collider.GetComponentInParent<Projectile>() != null) continue;
                         if (isPlayerWeapon)
                         {
-                            if (h.collider.GetComponentInParent<PlayerController>() != null || h.collider.transform.IsChildOf(transform.root)) continue;
+                            if (h.collider.GetComponentInParent<PlayerController>() != null || h.collider.transform.IsChildOf(shooterRoot)) continue;
                         }
                         else
                         {
-                            if (h.collider.transform.IsChildOf(transform.root) || (DamageTargets.Find(h.collider)?.Team == DamageTeam.Enemy)) continue;
+                            if (h.collider.transform.IsChildOf(shooterRoot) || (DamageTargets.Find(h.collider)?.Team == DamageTeam.Enemy)) continue;
                         }
 
                         validHit = h;
                         hitValid = true;
-                        break;
+                        nearest = h.distance;
                     }
 
                     if (hitValid)
                     {
                         targetPoint = validHit.point;
                         var target = DamageTargets.Find(validHit.collider);
-                        DungeonAudio.Current?.Impact(target?.Team, targetPoint);
+                        if (target == null && !surfaceImpact.HasValue) surfaceImpact = targetPoint;
 
                         if (isPlayerWeapon)
                         {
-                            if (target != null && target.Team == DamageTeam.Enemy)
+                            if (target is EnemyAI guard && guard.BlocksShot(validHit.collider, rayOrigin))
                             {
-                                bool weak = weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(validHit.collider, validHit.point);
+                                shieldImpact ??= targetPoint;
+                            }
+                            else if (target != null && target.Team == DamageTeam.Enemy)
+                            {
+                                bool weak = target is ColossusHitZone zone ? zone.IsExposed
+                                    : weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(validHit.collider, validHit.point);
+                                if (!hitAnyEnemy || weak && !hitWeakPoint)
+                                {
+                                    enemyImpact = targetPoint;
+                                    armoredImpact = DamageTargets.IsArmored(target);
+                                }
                                 target.TakeDamage(shotDamage * (weak ? weakPointMultiplier : 1));
                                 hitAnyEnemy = true;
                                 hitWeakPoint |= weak;
@@ -252,10 +282,11 @@ namespace FPSGame
                 }
             }
 
-            // 적 명중 시 히트 사운드 + 히트마커 표시
+            // 산탄도 한 발에 명중음 한 번. 여러 명중 중 약점 소리를 우선한다.
             if (isPlayerWeapon && hitAnyEnemy)
             {
-                if (DungeonAudio.Current == null && hitSound != null && audioSource != null)
+                if (sound != null) sound.EnemyImpact(enemyImpact, hitWeakPoint, armoredImpact);
+                else if (hitSound != null && audioSource != null)
                 {
                     audioSource.PlayOneShot(hitSound, hitVolume);
                 }
@@ -264,6 +295,8 @@ namespace FPSGame
                     GameManager.Instance.TriggerHitmarker(hitWeakPoint);
                 }
             }
+            else if (shieldImpact.HasValue) sound?.EnemyImpact(shieldImpact.Value, false, true);
+            else if (surfaceImpact.HasValue) sound?.SurfaceImpact(surfaceImpact.Value);
 
             return true;
         }
@@ -274,7 +307,7 @@ namespace FPSGame
             if (isReloading || currentClip >= magazineSize || currentReserve <= 0)
                 return;
 
-            StartCoroutine(ReloadCoroutine());
+            reloadRoutine = StartCoroutine(ReloadCoroutine());
         }
 
         // 무기를 움직이며 재장전하고, 완료되면 예비 탄약을 탄창에 채움
@@ -297,7 +330,8 @@ namespace FPSGame
             Vector3 startPos = originalWeaponPosition;
             float elapsed = 0f;
             var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
-            float duration = reloadTime * (expedition != null ? expedition.ReloadDurationMultiplier : 1);
+            var mod = expedition != null ? expedition.ActiveModification(this) : WeaponModification.Standard;
+            float duration = reloadTime * WeaponModifications.ReloadScale(mod) * (expedition != null ? expedition.ReloadDurationMultiplier : 1);
             bool inserted = false;
 
             while (elapsed < duration)
@@ -334,6 +368,7 @@ namespace FPSGame
             currentReserve -= toReload;
 
             isReloading = false;
+            reloadRoutine = null;
 
             if (WeaponManager.Instance != null && isPlayerWeapon)
             {
@@ -347,6 +382,7 @@ namespace FPSGame
             CachePose();
             StopAllCoroutines();
             isReloading = false;
+            reloadRoutine = null;
             nextTimeToFire = 0;
             nextDryClick = 0;
             currentClip = magazineSize;
@@ -364,155 +400,67 @@ namespace FPSGame
             currentReserve = Mathf.Min(currentReserve + amount, maxReserveAmmo);
         }
 
+        public void RefillMagazine()
+        {
+            currentClip = magazineSize;
+            if (reloadRoutine == null) return;
+            StopCoroutine(reloadRoutine);
+            reloadRoutine = null;
+            isReloading = false;
+            if (weaponHolder != null)
+            {
+                weaponHolder.localPosition = originalWeaponPosition;
+                weaponHolder.localRotation = Quaternion.identity;
+            }
+        }
+
         public bool IsReloading()
         {
             return isReloading;
         }
 
         // 발사 방향에 무기별 탄 퍼짐 적용
-        private Vector3 GetDirectionWithSpread(Vector3 forward)
+        private Vector3 GetDirectionWithSpread(Vector3 forward, float spread)
         {
-            if (spreadAngle <= 0f) return forward;
+            if (spread <= 0f) return forward;
 
-            float randomYaw = Random.Range(-spreadAngle, spreadAngle);
-            float randomPitch = Random.Range(-spreadAngle, spreadAngle);
+            float randomYaw = Random.Range(-spread, spread);
+            float randomPitch = Random.Range(-spread, spread);
             
             Quaternion spreadRotation = Quaternion.Euler(randomPitch, randomYaw, 0f);
             return spreadRotation * forward;
         }
 
-        // 투사체 생성
         private void LaunchProjectile(Vector3 origin, Vector3 direction, float shotDamage, float weakPointMultiplier)
         {
-            Vector3 startPoint = muzzlePoint != null ? muzzlePoint.position : origin;
-
-            GameObject bullet = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            bullet.name = "BulletProjectile";
-            bullet.transform.position = startPoint;
-            bullet.transform.localScale = new Vector3(0.2f, 0.2f, 0.2f);
-
-            // 기본 콜라이더를 그대로 트리거로 전환해 중복 충돌체가 남지 않게 함
-            SphereCollider sc = bullet.GetComponent<SphereCollider>();
-            sc.isTrigger = true;
-
-            Rigidbody rb = bullet.AddComponent<Rigidbody>();
-            rb.isKinematic = true;
-            rb.useGravity = false;
-
-            Renderer rend = bullet.GetComponent<Renderer>();
-            rend.sharedMaterial = new Material(Shader.Find("Sprites/Default"));
-            Color bulletColor = isPlayerWeapon ? Color.yellow : Color.red;
-            rend.sharedMaterial.color = bulletColor;
-
-            TrailRenderer trail = bullet.AddComponent<TrailRenderer>();
-            trail.time = 0.15f;
-            trail.startWidth = 0.15f;
-            trail.endWidth = 0.01f;
-            trail.material = rend.sharedMaterial;
-
-            Projectile proj = bullet.AddComponent<Projectile>();
-            proj.speed = projectileSpeed;
-            Transform shooter = isPlayerWeapon
-                ? GetComponentInParent<PlayerController>()?.transform
-                : GetComponentInParent<EnemyAI>()?.transform;
-            proj.Initialize(direction, shotDamage, isPlayerWeapon, hitImpactPrefab, shooter, weakPointMultiplier);
+            Vector3 start = muzzlePoint != null ? muzzlePoint.position : origin;
+            Transform shooter = isPlayerWeapon ? GetComponentInParent<PlayerController>()?.transform : GetComponentInParent<EnemyAI>()?.transform;
+            GunfirePool.Current.Launch(start, direction, this, shooter, shotDamage, weakPointMultiplier);
         }
 
-        private IEnumerator PlayMuzzleFlash()
+        private void PlayMuzzleFlash()
         {
             if (muzzleFlashLight != null)
             {
                 muzzleFlashLight.enabled = true;
+                muzzleFlashEndsAt = Time.time + .04f;
             }
             if (muzzleFlashParticles != null)
             {
                 muzzleFlashParticles.Play();
             }
 
-            yield return new WaitForSeconds(0.04f);
-
-            if (muzzleFlashLight != null)
-            {
-                muzzleFlashLight.enabled = false;
-            }
         }
 
-        // 탄도선 표시용. 실제 명중 판정은 레이캐스트에서 처리
+        // 총구를 움직이는 동안에도 짧은 탄도선의 시작점을 따라가게 한다.
         private void SpawnTracer(Vector3 endPoint)
         {
-            Vector3 startPoint = muzzlePoint != null ? muzzlePoint.position : transform.position;
-
-            if (tracerPrefab != null)
-            {
-                LineRenderer tracer = Instantiate(tracerPrefab, startPoint, Quaternion.identity);
-                tracer.SetPosition(0, startPoint);
-                tracer.SetPosition(1, endPoint);
-                tracer.useWorldSpace = true;
-                tracer.gameObject.AddComponent<ShotTracer>().Initialize(tracer, muzzlePoint, endPoint);
-                Destroy(tracer.gameObject, 0.05f);
-            }
-            else
-            {
-                GameObject tracerObj = new GameObject("ProceduralTracer");
-                LineRenderer lr = tracerObj.AddComponent<LineRenderer>();
-                lr.startWidth = 0.05f;
-                lr.endWidth = 0.01f;
-                lr.positionCount = 2;
-                lr.SetPosition(0, startPoint);
-                lr.SetPosition(1, endPoint);
-                lr.useWorldSpace = true;
-                
-                lr.material = new Material(Shader.Find("Sprites/Default"));
-                Color tracerColor = isPlayerWeapon ? Color.yellow : Color.red;
-                lr.startColor = tracerColor;
-                lr.endColor = new Color(tracerColor.r, tracerColor.g, tracerColor.b, 0f);
-                tracerObj.AddComponent<ShotTracer>().Initialize(lr, muzzlePoint, endPoint);
-
-                Destroy(tracerObj, 0.05f);
-            }
+            Vector3 start = muzzlePoint != null ? muzzlePoint.position : transform.position;
+            GunfirePool.Current.Trace(tracerPrefab, muzzlePoint, start, endPoint, isPlayerWeapon);
         }
 
-        // 피격 효과 프리팹이 없으면 파티클로 불꽃 생성
-        private void SpawnHitImpact(RaycastHit hit)
-        {
-            if (hitImpactPrefab != null)
-            {
-                Instantiate(hitImpactPrefab, hit.point, Quaternion.LookRotation(hit.normal));
-            }
-            else
-            {
-                GameObject sparkObj = new GameObject("ProceduralSpark");
-                sparkObj.transform.position = hit.point;
-                sparkObj.transform.rotation = Quaternion.LookRotation(hit.normal);
-
-                ParticleSystem ps = sparkObj.AddComponent<ParticleSystem>();
-                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                var main = ps.main;
-                main.startSize = 0.06f;
-                main.startSpeed = 4f;
-                main.startLifetime = 0.3f;
-                main.gravityModifier = 2.5f;
-                main.duration = 0.25f;
-                main.loop = false;
-                main.stopAction = ParticleSystemStopAction.Destroy;
-
-                var emission = ps.emission;
-                emission.rateOverTime = 0f;
-                emission.burstCount = 1;
-                emission.SetBurst(0, new ParticleSystem.Burst(0f, 12));
-
-                var shape = ps.shape;
-                shape.shapeType = ParticleSystemShapeType.Cone;
-                shape.angle = 35f;
-                shape.radius = 0.01f;
-
-                var renderer = sparkObj.GetComponent<ParticleSystemRenderer>();
-                renderer.material = new Material(Shader.Find("Sprites/Default"));
-                renderer.material.color = isPlayerWeapon ? Color.yellow : Color.red;
-
-                ps.Play();
-            }
-        }
+        private void SpawnHitImpact(RaycastHit hit) =>
+            GunfirePool.Current.Spark(hitImpactPrefab, hit.point, hit.normal, isPlayerWeapon);
 
         private void ApplyRecoil()
         {

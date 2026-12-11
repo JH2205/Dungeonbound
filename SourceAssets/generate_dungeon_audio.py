@@ -1,4 +1,4 @@
-"""Render the original Dungeonbound effects and seamless ambient loops. Requires NumPy."""
+"""Render the original synthesized Dungeonbound soundtrack for comparison. Requires NumPy."""
 from pathlib import Path
 import uuid
 import wave
@@ -9,7 +9,7 @@ import numpy as np
 RATE = 24000
 TAU = 2 * np.pi
 RNG = np.random.default_rng(82421)
-OUT = Path(__file__).resolve().parents[1] / "Assets" / "Resources" / "DungeonAudio"
+OUT = Path(__file__).resolve().parents[1] / "Validation" / "legacy-audio"
 
 
 def time(duration):
@@ -24,9 +24,9 @@ def envelope(t, attack, decay):
     return np.minimum(t / attack, 1) * np.exp(-t / decay)
 
 
-def noise(t, low, high):
+def noise(t, low, high, rng=RNG):
     frequencies = np.fft.rfftfreq(len(t), 1 / RATE)
-    spectrum = np.fft.rfft(RNG.standard_normal(len(t)))
+    spectrum = np.fft.rfft(rng.standard_normal(len(t)))
     band = np.minimum(1, frequencies / max(low, 1)) ** 3
     band *= 1 / (1 + (frequencies / high) ** 6)
     signal = np.fft.irfft(spectrum * band, n=len(t))
@@ -82,6 +82,13 @@ def step(t, body_frequency, grit):
     return heel + gravel + scrape
 
 
+def player_step(t, body_frequency, grit):
+    heel = .51 * sine(t, body_frequency, -95) * envelope(t, .015, .041)
+    leather = grit * noise(t, 130, 880) * envelope(t, .013, .052)
+    scrape = .10 * noise(t, 310, 1300) * envelope(np.maximum(t - .048, 0), .014, .032)
+    return heel + leather + scrape
+
+
 def metal(t, frequency, decay, start=0):
     s = np.maximum(t - start, 0)
     ring = sine(s, frequency) + .34 * sine(s, frequency * 1.81)
@@ -98,6 +105,21 @@ def blast(t, center, decay):
     thunder = (.88 * sine(t, center, -35) + noise(t, 24, 390)) * envelope(t, .013, decay)
     debris = .6 * noise(t, 220, 2500) * envelope(np.maximum(t - .105, 0), .020, decay * .76)
     return crack + thunder + debris
+
+
+def bullet_impact(t, resonance, weight, rng):
+    body = (sine(t, resonance, -185) + .31 * sine(t, resonance * 1.64, -240)) * envelope(t, .0028, .037)
+    contact = noise(t, 155, 870, rng) * envelope(t, .0017, .033)
+    crack = noise(t, 730, 2850, rng) * envelope(t, .001, .013)
+    fragments = noise(t, 275, 1530, rng) * envelope(np.maximum(t - .022, 0), .003, .022)
+    return weight * body + .69 * contact + .61 * crack + .21 * fragments
+
+
+def armor_impact(t):
+    strike = bullet_impact(t, 134, .85, RNG)
+    rattle = noise(t, 202, 1890) * envelope(np.maximum(t - .017, 0), .003, .033)
+    plate = sine(t, 296, -440) + .44 * sine(t, 447, -320)
+    return strike + .52 * plate * envelope(t, .003, .039) + .33 * rattle
 
 
 def warning(t, start, sweep, gritty=.24):
@@ -129,27 +151,81 @@ def ambience(name, duration, root, scale, mode):
             shifted = (t - .55 - i * duration / 8) % duration
             pitch = root * 2 ** (interval / 12)
             wide += .115 * note(shifted, 0, pitch, .77, .17)
-    elif mode == "dungeon":
+    else:
         base += .085 * loop_tone(root / 2) * (.45 + .55 * loop_tone(1 / duration))
         for i in range(4):
             shifted = (t - i * duration / 4 - .4) % duration
             wide += .075 * note(shifted, 0, root * (3.01 if i % 2 else 2.02), .63, .36)
-    else:
-        period = duration / 32
-        for i in range(32):
-            shifted = (t - i * period) % duration
-            pulse = sine(shifted, 56, -31) * envelope(shifted, .009, .13)
-            base += (.145 if i % 4 == 0 else .077 if i % 2 == 0 else .033) * pulse
-            if i % 4 == 2:
-                wide += .13 * note(shifted, 0, root * 2, .27, .54)
-        wide += .083 * loop_tone(root * 4 * (2 ** (1 / 12))) * (.5 + .5 * loop_tone(4 / duration))
     export(name, np.column_stack((base + wide, base + np.roll(wide, 233) * .75)), .62, loop=True)
+
+
+def boss_music():
+    beat = round(RATE * 60 / 148)
+    bar = 4 * beat
+    roots = (0, 0, 3, 1, 0, 6, 3, 1, 0, 0, 3, 8, 0, 6, 1, 1)
+    score = np.zeros((bar * len(roots), 2))
+
+    def place(signal, frame, level, pan=0):
+        frames = (int(frame) + np.arange(len(signal))) % len(score)
+        score[frames] += signal[:, None] * level * np.array([1 - max(0, pan), 1 + min(0, pan)])
+
+    t = time(.25)
+    kick_phase = TAU * (52 * t + 57 * .025 * (1 - np.exp(-t / .025)))
+    kick = finish(t, np.sin(kick_phase) * envelope(t, .005, .064)
+                  + .31 * noise(t, 460, 1700) * envelope(t, .002, .023))
+    t = time(.23)
+    snare = finish(t, (.82 * noise(t, 290, 4400) + .31 * sine(t, 158, -75)) * envelope(t, .003, .053))
+    t = time(.10)
+    hat = finish(t, noise(t, 3100, 6500) * envelope(t, .003, .025), .012)
+    t = time(.38)
+    tom = finish(t, (sine(t, 109, -92) + .27 * sine(t, 213, -185)
+                 + .48 * noise(t, 210, 1600)) * envelope(t, .007, .091))
+    bass_time = time(.21)
+    string_time = time(.29)
+    brass_time = time(.66)
+
+    for measure, root in enumerate(roots):
+        start = measure * bar
+        # 반복되는 킥과 스네어 사이에 엇박과 마지막 마디의 필인을 넣는다.
+        for hit, gain in ((0, .78), (6, .52), (8, .67), (11, .57), (14, .52)):
+            place(kick, start + hit * beat / 4, gain)
+        for hit, gain in ((4, .94), (12, 1), (15, .25 if measure % 4 == 3 else .12)):
+            place(snare, start + hit * beat / 4, gain, .08)
+        for hit in range(0, 16, 2):
+            place(hat, start + hit * beat / 4, .22 if hit % 4 == 0 else .39, .43 if hit % 4 else -.35)
+        if measure % 4 == 3:
+            for hit, gain in ((9, .49), (11, .52), (13, .65), (15, .70)):
+                place(tom, start + hit * beat / 4, gain, (hit - 12) * .13)
+
+        def pitch(interval):
+            return 73.416 * 2 ** ((root + interval) / 12)
+
+        for hit, interval in ((0, 0), (2, 0), (4, 0), (6, 7), (8, 0), (10, 12), (12, 0), (13, 1), (15, -2)):
+            t = bass_time
+            hz = pitch(interval)
+            growl = np.tanh(1.9 * (sine(t, hz) + .55 * sine(t, hz * 2) + .22 * sine(t, hz * 3)))
+            place(finish(t, growl * envelope(t, .011, .066)), start + hit * beat / 4, .28 if hit % 4 == 0 else .20)
+        accents = (12, 19, 15, 13, 12, 22, 19, 15) if measure % 8 < 4 else (19, 20, 24, 19, 15, 18, 13, 15)
+        for hit, interval in enumerate(accents):
+            t = string_time
+            hz = pitch(interval)
+            strings = sine(t, hz) + .36 * sine(t, hz * 2.008) + .22 * sine(t, hz * 3) + .15 * sine(t, hz * 4.013)
+            bow = envelope(t, .026, .09) * (.84 + .16 * sine(t, 10))
+            place(finish(t, strings * bow), start + hit * beat / 2, .18 if hit % 2 == 0 else .13,
+                  -.25 if hit % 2 == 0 else .24)
+        for hit, interval in ((0, 0), (5, 7), (10, 12)) if measure % 2 == 0 else ((2, 0), (8, 13)):
+            t = brass_time
+            hz = pitch(interval)
+            low_brass = sine(t, hz) + .56 * sine(t, hz * 2) + .34 * sine(t, hz * 3.006) + .15 * sine(t, hz * 4)
+            place(finish(t, low_brass * envelope(t, .027, .19)), start + hit * beat / 4, .20)
+
+    export("boss_loop", np.tanh(score * 1.2), .76, loop=True)
 
 
 def render():
     OUT.mkdir(parents=True, exist_ok=True)
-    effect("step_stone_a", .21, lambda t: step(t, 121, .94))
-    effect("step_stone_b", .20, lambda t: step(t, 106, 1.17))
+    effect("step_stone_a", .21, lambda t: player_step(t, 111, .43), .45)
+    effect("step_stone_b", .20, lambda t: player_step(t, 103, .51), .43)
     effect("step_bone", .19, lambda t: .5 * step(t, 157, .56) + .42 * metal(t, 980, .016))
     effect("step_heavy", .32, lambda t: step(t, 71, 1.1) + .47 * metal(t, 255, .074))
     effect("jump", .20, lambda t: .73 * step(t, 149, .69) + .31 * rush(t, 510, 2700))
@@ -160,13 +236,15 @@ def render():
     effect("dry", .14, lambda t: .72 * metal(t, 790, .022) + .34 * metal(t, 450, .014, .033))
     effect("reload_out", .24, lambda t: .58 * metal(t, 490, .054) + .65 * metal(t, 1025, .038, .092))
     effect("reload_in", .23, lambda t: .86 * metal(t, 610, .042) + .57 * metal(t, 1130, .028, .060))
-    effect("armor", .25, lambda t: metal(t, 510, .044) + .7 * metal(t, 1137, .065) + .47 * step(t, 171, .54))
+    effect("armor", .25, armor_impact, .78)
     effect("stone_hit", .22, lambda t: step(t, 189, 1.61) + .42 * metal(t, 2330, .042))
     effect("bones_fall", .68, lambda t: sum(.86 ** i * metal(t, f, .067, delay) for i, (f, delay) in
            enumerate(((520,0), (730,.045), (350,.092), (744,.19), (690,.27), (495,.38)))))
     effect("hurt", .43, lambda t: .84 * blast(t, 99, .10) + .16 * warning(t, 188, -149))
-    chime("hit", ((0, 625, .07, .27), (.024, 858, .066, .19)), .21)
-    chime("weak_hit", ((0, 690, .11, .43), (.04, 1037, .12, .3), (.08, 1480, .13, .19)), .35)
+    impact_rng = np.random.default_rng(46917)
+    effect("hit", .17, lambda t: bullet_impact(t, 146, .84, impact_rng), .74)
+    effect("weak_hit", .21, lambda t: bullet_impact(t, 101, 1.08, impact_rng)
+           + .31 * sine(t, 61, -64) * envelope(t, .004, .062), .86)
     effect("snipe_warning", .89, lambda t: warning(t, 740, 770, .12), .57)
     effect("boss_aim", .66, lambda t: .68 * warning(t, 343, 447) + .30 * metal(t, 492, .16))
     effect("boss_charge", .94, lambda t: warning(t, 105, 96, .7) + .62 * sine(t, 48, 13) * rush(t, 37, 530))
@@ -194,7 +272,7 @@ def render():
     export("portal_hum", portal + .51 * noise(t, 45, 610), .43, loop=True)
     ambience("hub_loop", 24, 130.81, (0, 7, 12, 16), "hub")
     ambience("dungeon_loop", 24, 73.42, (0, 7, 12, 15), "dungeon")
-    ambience("boss_loop", 20, 65.41, (0, 7, 12, 13), "boss")
+    boss_music()
 
 
 if __name__ == "__main__":

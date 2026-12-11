@@ -24,11 +24,11 @@ namespace FPSGame
         bool collected;
         static Material flashMaterial;
 
-        // 획득하지 않은 아이템은 일정 시간이 지나면 제거
+        // 드롭된 아이템만 시간 제한이 있다.
         void Start()
         {
             startPos = transform.position;
-            Destroy(gameObject, lifetime);
+            if (lifetime > 0) Destroy(gameObject, lifetime);
         }
 
         // 회전 + 부유 애니메이션
@@ -51,6 +51,7 @@ namespace FPSGame
                 if (player == null || player.IsDead) return;
 
                 bool pickedUp = false;
+                float reserveFraction = 0;
 
                 if (type == PickupType.Health)
                 {
@@ -61,23 +62,21 @@ namespace FPSGame
                 {
                     if (WeaponManager.Instance != null)
                     {
-                        WeaponManager.Instance.RefillAllReserveAmmo(value);
+                        reserveFraction = value;
                         pickedUp = true;
                     }
                 }
                 else if (type == PickupType.Supply)
                 {
                     player.RestoreHealth(healthValue);
-                    if (WeaponManager.Instance != null)
-                    {
-                        WeaponManager.Instance.RefillAllReserveAmmo(ammoValue);
-                    }
+                    reserveFraction = ammoValue;
                     pickedUp = true;
                 }
 
                 if (pickedUp)
                 {
                     collected = true;
+                    WeaponManager.Instance?.CollectAmmo(reserveFraction);
                     player.RestoreStamina(staminaValue);
                     DungeonAudio.Current?.Play(DungeonSound.Supply, .61f);
                     PlayPickupEffect();

@@ -11,62 +11,116 @@ namespace FPSGame
         public GameObject hitImpactPrefab;
 
         private Vector3 direction;
-        private bool hasHit = false;
+        private bool hasHit = true;
         private Transform owner;
         private Rigidbody body;
+        MeshRenderer mesh;
+        TrailRenderer trail;
+        GunfirePool pool;
         private float radius = .1f;
         float weakPointMultiplier = 1;
+        float expiresAt;
+        bool checkOverlap;
+        static readonly Collider[] overlaps = new Collider[24];
+        static readonly RaycastHit[] castHits = new RaycastHit[24];
 
-        public void Initialize(Vector3 dir, float dmg, bool fromPlayer, GameObject impactPrefab, Transform shooter = null, float weakPoint = 1)
+        internal void Configure(Rigidbody rigidbody, SphereCollider sphere, MeshRenderer renderer, TrailRenderer trailRenderer)
         {
-            direction = dir.normalized;
-            damage = dmg;
-            weakPointMultiplier = weakPoint;
-            isPlayerBullet = fromPlayer;
-            hitImpactPrefab = impactPrefab;
-            owner = shooter;
-            body = GetComponent<Rigidbody>();
-            var sphere = GetComponent<SphereCollider>();
-            if (sphere != null)
-            {
-                var scale = transform.lossyScale;
-                radius = sphere.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
-            }
-            if (direction != Vector3.zero) transform.rotation = Quaternion.LookRotation(direction);
-            
-            Destroy(gameObject, 5f);
+            body = rigidbody;
+            mesh = renderer;
+            trail = trailRenderer;
+            var scale = transform.lossyScale;
+            radius = sphere.radius * Mathf.Max(Mathf.Abs(scale.x), Mathf.Abs(scale.y), Mathf.Abs(scale.z));
         }
 
-        // 스폰 직후 초기 겹침 체크
-        void Start()
+        internal void Launch(GunfirePool source, Vector3 start, Vector3 direction, WeaponController weapon,
+            Transform shooter, float dmg, float weakPoint, Material color)
         {
-            Collider[] colliders = Physics.OverlapSphere(transform.position, radius, ~0, QueryTriggerInteraction.Ignore);
-            foreach (var col in colliders)
+            pool = source;
+            this.direction = direction.normalized;
+            damage = dmg;
+            weakPointMultiplier = weakPoint;
+            speed = weapon.projectileSpeed;
+            isPlayerBullet = weapon.isPlayerWeapon;
+            hitImpactPrefab = weapon.hitImpactPrefab;
+            owner = shooter;
+            hasHit = false;
+            checkOverlap = true;
+            expiresAt = Time.time + 5;
+            var rotation = direction.sqrMagnitude > .001f ? Quaternion.LookRotation(direction) : Quaternion.identity;
+            transform.SetPositionAndRotation(start, rotation);
+            body.position = start;
+            body.rotation = rotation;
+            mesh.sharedMaterial = trail.sharedMaterial = color;
+            trail.Clear();
+            trail.emitting = true;
+            gameObject.SetActive(true);
+        }
+
+        internal void Park()
+        {
+            hasHit = true;
+            owner = null;
+            hitImpactPrefab = null;
+            trail.emitting = false;
+            trail.Clear();
+            gameObject.SetActive(false);
+        }
+
+        bool HitInitialOverlap(Vector3 position)
+        {
+            int count = Physics.OverlapSphereNonAlloc(position, radius, overlaps, ~0, QueryTriggerInteraction.Ignore);
+            var hits = overlaps;
+            if (count == hits.Length)
             {
-                if (!hasHit)
-                {
-                    if (!ShouldIgnore(col)) Hit(col, col.ClosestPoint(transform.position), -direction);
-                }
+                hits = Physics.OverlapSphere(position, radius, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
             }
+            for (int i = 0; i < count; i++)
+            {
+                var other = hits[i];
+                if (ShouldIgnore(other)) continue;
+                Hit(other, other.ClosestPoint(position), -direction);
+                return true;
+            }
+            return false;
         }
 
         // 이동 구간을 구로 검사해 빠른 탄환도 얇은 벽을 통과하지 않게 함
         void FixedUpdate()
         {
-            if (hasHit || direction == Vector3.zero) return;
-            Vector3 position = body != null ? body.position : transform.position;
-            float distance = speed * Time.fixedDeltaTime;
-            var hits = Physics.SphereCastAll(position, radius, direction, distance, ~0, QueryTriggerInteraction.Ignore);
-            System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
-            foreach (var hit in hits)
+            if (hasHit || pool == null) return;
+            if (Time.time >= expiresAt) { pool.Return(this); return; }
+            if (direction == Vector3.zero) return;
+            Vector3 position = body.position;
+            if (checkOverlap)
             {
-                if (ShouldIgnore(hit.collider)) continue;
-                Hit(hit.collider, hit.point, hit.normal);
-                return;
+                checkOverlap = false;
+                if (HitInitialOverlap(position)) return;
             }
-            Vector3 next = position + direction * distance;
-            if (body != null) body.MovePosition(next);
-            else transform.position = next;
+            float distance = speed * Time.fixedDeltaTime;
+            int count = Physics.SphereCastNonAlloc(position, radius, direction, castHits, distance, ~0, QueryTriggerInteraction.Ignore);
+            var hits = castHits;
+            if (count == hits.Length)
+            {
+                hits = Physics.SphereCastAll(position, radius, direction, distance, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            int closest = -1;
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = hits[i];
+                if (hit.distance >= nearest || ShouldIgnore(hit.collider)) continue;
+                closest = i;
+                nearest = hit.distance;
+            }
+            if (closest < 0) body.MovePosition(position + direction * distance);
+            else
+            {
+                var hit = hits[closest];
+                Hit(hit.collider, hit.point, hit.normal);
+            }
         }
 
         // 같은 편은 무시하고, 상대에게 맞으면 피해를 준 뒤 제거
@@ -90,14 +144,21 @@ namespace FPSGame
             if (hasHit) return;
             hasHit = true;
             var target = DamageTargets.Find(other);
-            DungeonAudio.Current?.Impact(target?.Team, point);
+            var sound = DungeonAudio.Current;
+            if (target == null) sound?.SurfaceImpact(point);
             if (isPlayerBullet)
             {
                 IDamageable enemy = target;
-                if (enemy != null && enemy.Team == DamageTeam.Enemy)
+                if (enemy is EnemyAI guard && guard.BlocksShot(other, point - direction))
                 {
-                    bool weak = weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(other, point);
+                    sound?.EnemyImpact(point, false, true);
+                }
+                else if (enemy != null && enemy.Team == DamageTeam.Enemy)
+                {
+                    bool weak = target is ColossusHitZone zone ? zone.IsExposed
+                        : weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(other, point);
                     enemy.TakeDamage(damage * (weak ? weakPointMultiplier : 1));
+                    sound?.EnemyImpact(point, weak, DamageTargets.IsArmored(target));
                     if (GameManager.Instance != null)
                     {
                         GameManager.Instance.TriggerHitmarker(weak);
@@ -113,50 +174,10 @@ namespace FPSGame
                 }
             }
 
-            SpawnHitImpact(point, normal);
-            Destroy(gameObject);
-        }
-
-        // 피격 효과 프리팹이 없으면 파티클로 불꽃 생성
-        private void SpawnHitImpact(Vector3 point, Vector3 normal)
-        {
-            if (hitImpactPrefab != null)
-            {
-                Instantiate(hitImpactPrefab, point, Quaternion.LookRotation(normal));
-            }
-            else
-            {
-                GameObject sparkObj = new GameObject("ProceduralSpark");
-                sparkObj.transform.position = point;
-                sparkObj.transform.rotation = Quaternion.LookRotation(normal);
-
-                ParticleSystem ps = sparkObj.AddComponent<ParticleSystem>();
-                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-                var main = ps.main;
-                main.startSize = 0.06f;
-                main.startSpeed = 4f;
-                main.startLifetime = 0.3f;
-                main.gravityModifier = 2.5f;
-                main.duration = 0.25f;
-                main.loop = false;
-                main.stopAction = ParticleSystemStopAction.Destroy;
-
-                var emission = ps.emission;
-                emission.rateOverTime = 0f;
-                emission.burstCount = 1;
-                emission.SetBurst(0, new ParticleSystem.Burst(0f, 12));
-
-                var shape = ps.shape;
-                shape.shapeType = ParticleSystemShapeType.Cone;
-                shape.angle = 35f;
-                shape.radius = 0.01f;
-
-                var renderer = sparkObj.GetComponent<ParticleSystemRenderer>();
-                renderer.material = new Material(Shader.Find("Sprites/Default"));
-                renderer.material.color = isPlayerBullet ? Color.yellow : Color.red;
-
-                ps.Play();
-            }
+            // 피해 처리 중 탐험이 끝나면 그 시점에 이미 반납된 탄환이다.
+            if (!gameObject.activeInHierarchy) return;
+            pool.Spark(hitImpactPrefab, point, normal, isPlayerBullet);
+            pool.Return(this);
         }
     }
 }
