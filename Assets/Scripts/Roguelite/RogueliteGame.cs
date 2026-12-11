@@ -19,6 +19,7 @@ namespace FPSGame
         public DungeonRoom[] rooms;
         public GameObject enemyPrefab, heavyEnemyPrefab;
         public Transform hubSpawn, dungeonSpawn;
+        public Transform hubGeometry;
         public GameObject returnPortal;
         public Light mainLight;
         public DungeonGenerator generator;
@@ -106,6 +107,7 @@ namespace FPSGame
             baseDamage = weapons.weapons.Select(w => w.damage).ToArray();
             baseAmmo = weapons.weapons.Select(w => w.maxReserveAmmo).ToArray();
             baseMagazines = weapons.weapons.Select(w => w.magazineSize).ToArray();
+            generator.BuildHubMasonry(hubGeometry);
             ReturnToHub();
         }
 

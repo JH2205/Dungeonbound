@@ -14835,6 +14835,7 @@ MonoBehaviour:
   heavyEnemyPrefab: {fileID: 3415762695044512383, guid: 5c9fad02a034efc48a34bcb5b34f2629, type: 3}
   hubSpawn: {fileID: 262704409}
   dungeonSpawn: {fileID: 0}
+  hubGeometry: {fileID: 1398764639}
   returnPortal: {fileID: 0}
   mainLight: {fileID: 344819546}
   generator: {fileID: 1536227569}

@@ -123,7 +123,7 @@ v1.3을 별도로 복사한 보스전 확장판입니다. 기존 총 모델 4종
 |---|---|
 | `DungeonLayout` | BFS 연결 조건 검사, 외곽 전실과 투기장 좌표, 깊이별 보스 배정 |
 | `DungeonGenerator.Boss` | 투기장·무대 뒤 공간·봉인·보급 생성, 큰 보스용 NavMesh 베이크와 등장 경로 검사 |
-| `DungeonGenerator.JungleRendering` | 정글의 바닥과 벽을 방과 복도 안에서 12m 단위로 모아 그립니다. 충돌체는 원래 위치에 두고, 귀환할 때 합친 메시를 해제합니다. |
+| `DungeonGenerator.MapRendering` | 거점과 던전의 석재에 정적 배칭을 적용해 조각별 가시성 판정을 유지합니다. 정글 타일과 사막 암석은 가까운 조각끼리 메시를 합칩니다. 지역 색상은 재질을 공유하고, 던전 메시와 재질은 귀환할 때 해제합니다. |
 | `BossEncounter` | 등장 연출, 카메라/입력 복원, 승패 판정, 보급과 보상 연결 |
 | `BossBrain` | 코루틴으로 이동·예고·공격·회복 진행. 비룡 비행은 `BossBrain.Flight`, 거신 공격과 약점은 `BossBrain.Colossus`에서 제어 |
 | `BossHealth` / `IDamageable` | 보스 체력·보급 임계점, 일반 적·플레이어와 공통 피해 계약 |

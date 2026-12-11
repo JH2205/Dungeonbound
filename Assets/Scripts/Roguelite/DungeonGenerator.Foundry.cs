@@ -112,15 +112,22 @@ namespace FPSGame
             frame.localRotation = Quaternion.Euler(0, facing, 0);
             FoundryBlock(frame, "Furnace Body", Vector3.up * 4, new Vector3(9.6f, 8, 3.2f), stone);
             FoundryRock(frame, new Vector3(-2.4f, 7.3f, -.22f), new Vector3(4.1f, 2.7f, 3.0f), 18, stone);
-            FoundryBlock(frame, "Furnace Arch Crown", new Vector3(0, 4.62f, 1.95f), new Vector3(5.05f, .70f, .65f), trim, 0, false);
+            var crown = FoundryBlock(frame, "Furnace Arch Crown", new Vector3(0, 4.62f, 1.95f), new Vector3(5.05f, .70f, .65f), trim, 0, false);
+            QueueMapChunk(frame, crown.GetComponent<MeshRenderer>(), "Foundry Furnace Chunk", MasonryChunkSize);
             FoundryBlock(frame, "Recessed Furnace Mouth", new Vector3(0, 2.7f, 1.62f), new Vector3(5.1f, 3.4f, .16f),
                 new Color(.10f, .076f, .06f), 0, false);
             foreach (int side in new[] { -1, 1 })
-                FoundryBlock(frame, "Furnace Jamb", new Vector3(side * 2.75f, 2.65f, 1.95f),
+            {
+                var jamb = FoundryBlock(frame, "Furnace Jamb", new Vector3(side * 2.75f, 2.65f, 1.95f),
                     new Vector3(.7f, 3.75f, .65f), trim, 0, false);
+                QueueMapChunk(frame, jamb.GetComponent<MeshRenderer>(), "Foundry Furnace Chunk", MasonryChunkSize);
+            }
             for (int bar = -2; bar <= 2; bar++)
-                FoundryBlock(frame, "Furnace Grate", new Vector3(bar * .85f, 2.34f, 1.92f),
+            {
+                var grate = FoundryBlock(frame, "Furnace Grate", new Vector3(bar * .85f, 2.34f, 1.92f),
                     new Vector3(.18f, 2.3f, .20f), new Color(.21f, .14f, .10f), 0, false);
+                QueueMapChunk(frame, grate.GetComponent<MeshRenderer>(), "Foundry Furnace Chunk", MasonryChunkSize);
+            }
             AccentLight(frame, new Vector3(0, 2.15f, 2.8f), 19, 4.5f, new Color(1, .37f, .10f));
         }
 
@@ -130,15 +137,12 @@ namespace FPSGame
             var rock = Prop(model != null ? model : palette.column, parent.TransformPoint(foot), size, 0, parent, solid);
             rock.name = "Foundry Basalt";
             rock.transform.localRotation = Quaternion.Euler(0, yaw, 0);
-            var properties = new MaterialPropertyBlock();
-            properties.SetColor(BaseColor, tint);
-            properties.SetFloat(Smoothness, .16f);
+            Material material = SceneryMaterial(palette.stone, tint, smoothness: .16f);
             foreach (var renderer in rock.GetComponentsInChildren<Renderer>())
             {
                 var materials = renderer.sharedMaterials;
-                for (int i = 0; i < materials.Length; i++) materials[i] = palette.stone;
+                for (int i = 0; i < materials.Length; i++) materials[i] = material;
                 renderer.sharedMaterials = materials;
-                renderer.SetPropertyBlock(properties);
             }
             return rock;
         }
@@ -146,9 +150,9 @@ namespace FPSGame
         internal GameObject FoundryBlock(Transform parent, string name, Vector3 local, Vector3 size, Color tint,
             float yaw = 0, bool solid = true)
         {
-            var item = Cube(name, parent.TransformPoint(local), size, palette.stone, parent, solid);
+            Material material = SceneryMaterial(palette.stone, tint, smoothness: .19f);
+            var item = Cube(name, parent.TransformPoint(local), size, material, parent, solid);
             item.transform.localRotation = Quaternion.Euler(0, yaw, 0);
-            TintScenery(item, tint, .19f);
             return item;
         }
 
@@ -173,8 +177,7 @@ namespace FPSGame
             var ring = new GameObject("Foundry Inlay", typeof(MeshFilter), typeof(MeshRenderer));
             ring.transform.SetParent(parent, false);
             ring.GetComponent<MeshFilter>().sharedMesh = mesh;
-            ring.GetComponent<MeshRenderer>().sharedMaterial = palette.stone;
-            TintScenery(ring, color, .3f);
+            ring.GetComponent<MeshRenderer>().sharedMaterial = SceneryMaterial(palette.stone, color, smoothness: .3f);
         }
     }
 

@@ -69,6 +69,7 @@ public static partial class RogueliteBuilder
         var environment = new GameObject("Environment");
         var hub = new GameObject("Hub - Ember Refuge"); hub.transform.SetParent(environment.transform);
         BuildHub(hub.transform);
+        game.hubGeometry = hub.transform;
         game.hubSpawn = Marker("Hub Spawn", new Vector3(0, .06f, -5), rootGame.transform);
         game.dungeonSpawn = Marker("Dungeon Spawn", new Vector3(100, .06f, -8), rootGame.transform);
         var dungeon = new GameObject("Dungeon - Iron Ruins"); dungeon.transform.SetParent(environment.transform);

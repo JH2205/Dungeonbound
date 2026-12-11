@@ -159,9 +159,10 @@ namespace FPSGame
                 Proxy("Rock Boundary Collider", edge + Vector3.up * (height / 2),
                     horizontal ? new Vector3(span, height, 1.05f) : new Vector3(1.05f, height, span), parent);
                 float baseHeight = ash ? 1.8f : .63f;
-                var bedrock = Cube("Rock Boundary Base", edge + Vector3.up * (baseHeight / 2),
-                    horizontal ? new Vector3(span, baseHeight, 1.02f) : new Vector3(1.02f, baseHeight, span), palette.stone, parent, false);
-                TintScenery(bedrock, ash ? new Color(.23f, .17f, .19f) : new Color(.52f, .34f, .20f), .11f);
+                var material = SceneryMaterial(palette.stone,
+                    ash ? new Color(.23f, .17f, .19f) : new Color(.52f, .34f, .20f), smoothness: .11f);
+                Cube("Rock Boundary Base", edge + Vector3.up * (baseHeight / 2),
+                    horizontal ? new Vector3(span, baseHeight, 1.02f) : new Vector3(1.02f, baseHeight, span), material, parent, false);
                 for (int i = 0; i < pieces; i++)
                 {
                     float lift = ((Layout.seed + i * 7 + section * 13) & 7) * (ash ? .31f : .17f);

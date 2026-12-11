@@ -69,17 +69,20 @@ namespace FPSGame
         void DressFossilArena(Transform frame)
         {
             var bone = new Color(.92f, .76f, .56f);
+            Material material = SceneryMaterial(palette.stone, bone);
             for (int side = -1; side <= 1; side += 2)
             {
                 for (int rib = 0; rib < 5; rib++)
                 {
                     float z = 24 + rib * 3.0f;
-                    var lower = BossBrain.ExpansionDetail(frame, "Fossil Rib", PrimitiveType.Cube,
-                        new Vector3(side * 36.5f, 2.6f, z), new Vector3(.59f, 5.8f, .82f), bone, palette.stone);
+                    var lower = Cube("Fossil Rib", frame.TransformPoint(new Vector3(side * 36.5f, 2.6f, z)),
+                        new Vector3(.59f, 5.8f, .82f), material, frame, false);
                     lower.transform.localRotation = Quaternion.Euler(0, side * 8, side * -24);
-                    var upper = BossBrain.ExpansionDetail(frame, "Fossil Rib Curve", PrimitiveType.Cube,
-                        new Vector3(side * 34.2f, 5.2f, z), new Vector3(.54f, 3.45f, .76f), bone, palette.stone);
+                    var upper = Cube("Fossil Rib Curve", frame.TransformPoint(new Vector3(side * 34.2f, 5.2f, z)),
+                        new Vector3(.54f, 3.45f, .76f), material, frame, false);
                     upper.transform.localRotation = Quaternion.Euler(0, side * 12, side * -59);
+                    QueueMapChunk(frame, lower.GetComponent<MeshRenderer>(), "Fossil Rib Chunk", MasonryChunkSize);
+                    QueueMapChunk(frame, upper.GetComponent<MeshRenderer>(), "Fossil Rib Chunk", MasonryChunkSize);
                 }
                 AccentLight(frame, new Vector3(side * 31, 6, 28), 33, 4.6f, new Color(1f, .71f, .42f));
                 AccentLight(frame, new Vector3(side * 27, 5, -21), 28, 3.2f, new Color(.92f, .64f, .42f));

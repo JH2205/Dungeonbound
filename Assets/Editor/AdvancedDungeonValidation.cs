@@ -425,6 +425,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         if (Environment.GetEnvironmentVariable("DUNGEON_REGION_ROUTES_ONLY") == "1")
         {
             yield return TestDungeonBiomes();
+            yield return TestFoundryRendering();
             yield return TestDesertWaveProgression();
             yield return TestJungleBranchProgression();
             yield return TestAshRouteProgression();

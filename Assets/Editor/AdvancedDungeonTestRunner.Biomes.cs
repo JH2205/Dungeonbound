@@ -8,6 +8,9 @@ public partial class AdvancedDungeonTestRunner
 {
     IEnumerator TestDungeonBiomes()
     {
+        var hubBatch = Game.hubGeometry.GetComponentsInChildren<MeshRenderer>()
+            .Where(renderer => renderer.enabled && renderer.isPartOfStaticBatch).ToArray();
+        Check(hubBatch.Length > 32, "The hub uses static batching for its repeated floor and wall geometry");
         var regions = new[]
         {
             (2, DungeonRegion.Ruins, RoomTemplate.WideHall, "Ceiling", "", ""),
@@ -25,6 +28,11 @@ public partial class AdvancedDungeonTestRunner
                 yield return WaitGenerated();
                 Check(Game.IsPlaying && Game.generator.Region == region && Game.generator.NavigationVerified,
                     $"Depth {depth} and seed {seed} generate {region} with valid entrances and NavMesh");
+                var renderers = Game.generator.World.GetComponentsInChildren<MeshRenderer>();
+                var wallRenderer = renderers.FirstOrDefault(renderer => renderer.enabled
+                    && (region == DungeonRegion.Jungle ? renderer.name == "Jungle Wall Chunk" : renderer.isPartOfStaticBatch));
+                Check(wallRenderer != null, $"{region} combines repeated masonry");
+                var wallMesh = wallRenderer.GetComponent<MeshFilter>().sharedMesh;
                 var hall = Game.rooms.First(room => room.template == template);
                 var node = Game.generator.Layout.nodes[hall.roomIndex];
                 var direction = new Vector3(node.terrainForward.x, 0, node.terrainForward.y);
@@ -63,8 +71,15 @@ public partial class AdvancedDungeonTestRunner
                         && Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge).WaveCount == 2,
                         "The desert contains a three-wave basin and a two-wave ridge");
                 }
+                if (region == DungeonRegion.Desert)
+                    Check(renderers.Any(renderer => renderer.enabled && renderer.name == "Desert Rock Chunk"),
+                        "The desert combines repeated sandstone meshes");
                 if (region == DungeonRegion.Ash)
                 {
+                    Check(objects.Where(item => item.name == "RegionSandstone")
+                        .SelectMany(item => item.GetComponentsInChildren<MeshRenderer>())
+                        .Any(renderer => renderer.enabled && renderer.isPartOfStaticBatch),
+                        "The ash pass batches its basalt while keeping individual renderer bounds");
                     Check(Mathf.Min(hall.roomSize.x, hall.roomSize.y) < 30 &&
                         Game.rooms.Count(room => room.template == RoomTemplate.AshBastion) == 2,
                         "The ash route alternates narrow passes with defensive positions");
@@ -80,7 +95,41 @@ public partial class AdvancedDungeonTestRunner
                 }
                 Game.ReturnToHub();
                 Check(!RenderSettings.fog, "Regional fog is cleared on returning to the hub");
+                yield return null;
+                Check(wallRenderer == null && (region != DungeonRegion.Jungle || wallMesh == null)
+                    && hubBatch.All(renderer => renderer != null && renderer.enabled && renderer.isPartOfStaticBatch),
+                    "Returning to the hub releases dungeon geometry and keeps the original hub batch");
             }
+        }
+    }
+
+    IEnumerator TestFoundryRendering()
+    {
+        foreach (var (depth, boss, chunkName) in new[]
+        {
+            (9, BossKind.Colossus, "Foundry Furnace Chunk"), (10, BossKind.Tyrannosaur, "Fossil Rib Chunk")
+        })
+        {
+            Game.DepthOverride = depth;
+            Game.SeedOverride = 101;
+            Game.BeginExpedition();
+            yield return WaitGenerated();
+            var arena = Game.generator.Boss;
+            Check(Game.IsPlaying && arena != null && arena.kind == boss && Game.generator.NavigationVerified,
+                $"{boss} generates a navigable arena");
+            Check(arena.GetComponentsInChildren<MeshRenderer>().Any(renderer => renderer.enabled && renderer.name == chunkName),
+                $"{boss} combines the arena's static architecture");
+            var pillar = arena.GetComponentInChildren<FoundryPillar>();
+            var intact = pillar.transform.Find("Intact Pillar").gameObject;
+            var rubble = pillar.transform.Find("Pillar Rubble").gameObject;
+            Check(intact.GetComponentsInChildren<MeshRenderer>().All(renderer => renderer.enabled)
+                && intact.activeInHierarchy && !rubble.activeInHierarchy,
+                "Destructible cover retains its individual renderers before collapse");
+            pillar.SendMessage("Collapse", Game.Sound);
+            Check(pillar.Collapsed && !intact.activeInHierarchy && rubble.activeInHierarchy
+                && rubble.GetComponentsInChildren<MeshRenderer>().All(renderer => renderer.enabled),
+                "Destructible cover still switches to visible rubble");
+            Game.ReturnToHub();
         }
     }
 

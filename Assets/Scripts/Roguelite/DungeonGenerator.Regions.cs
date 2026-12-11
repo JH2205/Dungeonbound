@@ -21,10 +21,8 @@ namespace FPSGame
                 DungeonRegion.Jungle => new Color(.60f, .83f, .59f),
                 _ => new Color(.75f, .48f, .43f)
             };
-            var properties = new MaterialPropertyBlock();
-            properties.SetColor(BaseColor, tint);
-            properties.SetColor(GltfColor, tint);
-            foreach (var renderer in renderers) renderer.SetPropertyBlock(properties);
+            Material material = SceneryMaterial(palette.atlas, tint, gltfColor: true, label: Region + " Masonry Atlas");
+            foreach (var renderer in renderers) renderer.sharedMaterial = material;
         }
 
         void DressRegionRoom(DungeonRoom room, Light fill)
@@ -88,18 +86,17 @@ namespace FPSGame
             trunk.center = Vector3.up * trunk.height * .5f;
         }
 
-        static void TintFoliage(GameObject tree, int variant)
+        void TintFoliage(GameObject tree, int variant)
         {
             if (tree == null) return;
             var tint = Color.Lerp(new Color(.22f, .47f, .14f), new Color(.44f, .65f, .21f), (variant & 3) / 3f);
-            var properties = new MaterialPropertyBlock();
-            properties.SetColor(GltfColor, tint);
             foreach (var renderer in tree.GetComponentsInChildren<Renderer>())
             {
                 var materials = renderer.sharedMaterials;
                 for (int i = 0; i < materials.Length; i++)
                     if (materials[i].name.StartsWith("leafsGreen", System.StringComparison.OrdinalIgnoreCase))
-                        renderer.SetPropertyBlock(properties, i);
+                        materials[i] = SceneryMaterial(materials[i], tint, baseColor: false, gltfColor: true);
+                renderer.sharedMaterials = materials;
             }
         }
 
@@ -108,10 +105,14 @@ namespace FPSGame
             var rock = Scenery("RegionSandstone", null, offset, size, yaw, parent);
             if (rock == null) return null;
             Color tint = ash ? new Color(.52f, .36f, .38f) : new Color(1, .66f, .37f);
-            var properties = new MaterialPropertyBlock();
-            properties.SetColor(BaseColor, tint);
-            properties.SetColor(GltfColor, tint);
-            foreach (var renderer in rock.GetComponentsInChildren<Renderer>()) renderer.SetPropertyBlock(properties);
+            foreach (var renderer in rock.GetComponentsInChildren<MeshRenderer>())
+            {
+                var materials = renderer.sharedMaterials;
+                for (int i = 0; i < materials.Length; i++)
+                    materials[i] = SceneryMaterial(materials[i], tint, gltfColor: true);
+                renderer.sharedMaterials = materials;
+                QueueMapChunk(parent, renderer, Region + " Rock Chunk", RockChunkSize, retainRendererBounds: ash);
+            }
             return rock;
         }
 

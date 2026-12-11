@@ -46,7 +46,7 @@ namespace FPSGame
             Entry.rotation = Quaternion.LookRotation(forward);
             ReturnPortal = BuildReturnPortal(Rooms[Rooms.Length - 1]);
             Boss.returnPortal = ReturnPortal;
-            BuildJungleMasonry();
+            BuildMapChunks(sceneryMeshes);
             Physics.SyncTransforms();
             Surface.BuildNavMesh();
             BuildBossNavigation();
@@ -71,17 +71,7 @@ namespace FPSGame
                 World.SetActive(false);
                 if (Application.isPlaying) Destroy(World); else DestroyImmediate(World);
             }
-            foreach (var mesh in sceneryMeshes)
-            {
-                if (Application.isPlaying) Destroy(mesh); else DestroyImmediate(mesh);
-            }
-            sceneryMeshes.Clear();
-            ClearJungleMasonry();
-            if (regionGround != null)
-            {
-                if (Application.isPlaying) Destroy(regionGround); else DestroyImmediate(regionGround);
-                regionGround = null;
-            }
+            ClearMapRendering();
             World = null;
             Surface = null;
             BossGeometry = null;
@@ -470,19 +460,22 @@ namespace FPSGame
         {
             var root = new GameObject(source.name); root.transform.SetParent(parent); root.transform.position = p;
             var model = Instantiate(source, root.transform); model.transform.localPosition = Vector3.zero;
-            if (!preserveSourceMaterials)
-                foreach (var renderer in model.GetComponentsInChildren<Renderer>()) renderer.sharedMaterial = palette.atlas;
             var renderers = model.GetComponentsInChildren<Renderer>(); var bounds = renderers[0].bounds;
+            if (!preserveSourceMaterials)
+                foreach (var renderer in renderers) renderer.sharedMaterial = palette.atlas;
             foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             model.transform.localScale = Vector3.Scale(model.transform.localScale, new Vector3(size.x / bounds.size.x, size.y / bounds.size.y, size.z / bounds.size.z));
             bounds = renderers[0].bounds; foreach (var renderer in renderers) bounds.Encapsulate(renderer.bounds);
             model.transform.position += new Vector3(p.x - bounds.center.x, p.y - bounds.min.y, p.z - bounds.center.z);
             root.transform.rotation = Quaternion.Euler(0, yaw, 0);
             if (solid) { var collider = root.AddComponent<BoxCollider>(); collider.center = Vector3.up * size.y / 2; collider.size = size; }
-            if (!preserveSourceMaterials && Region != DungeonRegion.Ruins
-                && (source == palette.wall || source == palette.floor || source == palette.column)
-                && !CollectJungleMasonry(source, parent, root, renderers))
-                TintRegionProp(renderers);
+            if (!preserveSourceMaterials)
+            {
+                if (Region != DungeonRegion.Ruins && (source == palette.wall || source == palette.floor || source == palette.column))
+                    TintRegionProp(renderers);
+                if (source == palette.wall || source == palette.floor)
+                    CollectMasonry(source, parent, renderers);
+            }
             return root;
         }
         void Torch(Vector3 point, Vector3 inward, Transform parent)
