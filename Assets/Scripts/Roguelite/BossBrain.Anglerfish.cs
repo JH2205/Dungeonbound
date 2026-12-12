@@ -74,7 +74,7 @@ namespace FPSGame
             int attack = Pool.NextAttack();
             lure.intensity = flooded ? 9.5f : 7.5f;
             CurrentPattern = BossPattern.None;
-            switch (AttacksCompleted % (flooded ? 6 : 5))
+            switch (RegularAttackIndex % (flooded ? 6 : 5))
             {
                 case 0: yield return AnglerJet(attack, flooded); break;
                 case 1: yield return AnglerRush(attack, flooded); break;
@@ -85,7 +85,7 @@ namespace FPSGame
             }
             lure.intensity = 3.6f;
             SetExpansionClip(FishIdle, true);
-            yield return new WaitForSeconds(flooded ? .40f : .58f);
+            yield return new WaitForSeconds((flooded ? .40f : .58f) * recoveryScale);
         }
 
         IEnumerator AnglerBackwash(int attack, bool flooded)

@@ -142,7 +142,7 @@ namespace FPSGame
             reservedSpawnPositions = arrivals.Select(site => site.position).ToArray();
             bool fastEntry = game.player.IsEnteringQuickly;
             FirstAttackAllowedAt = enteredAt + SpawnStagger(arrivals.Length - 1) + EnemyArrivalEffect.AppearanceDelay + (fastEntry ? .72f : .51f);
-            if (WaveCount > 1) game.ui.Notify($"모래 벌판 · {WaveNumber}차 적 접근");
+            if (WaveCount > 1) game.ui.Notify($"{displayName} · {WaveNumber}차 적 접근");
             for (int i = 0; i < arrivals.Length; i++)
             {
                 var site = arrivals[i];
@@ -185,7 +185,9 @@ namespace FPSGame
             while (Time.time < appearAt) yield return null;
         }
 
-        static float SpawnStagger(int index) => Mathf.Min(index, 4) * .052f;
+        float SpawnStagger(int index) => template is RoomTemplate.DesertBasin or RoomTemplate.DesertRidge
+            ? index / 2 * .07f
+            : Mathf.Min(index, 4) * .052f;
 
         bool IsNearPlayer(Vector3 position, float distance)
         {
@@ -205,9 +207,10 @@ namespace FPSGame
             {
                 var role = site.marker.role;
                 float health = role == EnemyRole.Shield ? 60 : role == EnemyRole.Rifleman ? 50 : role == EnemyRole.Sniper ? 40 : 35;
-                if (role == EnemyRole.Shield) enemy.BuildShield(game.generator.palette);
+                game.generator.DressRegionalEnemy(enemy, role);
+                if (role == EnemyRole.Shield) enemy.BuildShield(game.generator.palette, game.generator.RegionalShieldMaterial());
                 enemy.ConfigureDungeon(health * ExpeditionBalance.EnemyHealth(game.Depth) * (EliteReward ? 1.22f : 1));
-                enemy.ConfigureTactics(role, transform.position, roomSize, site.marker.positions);
+                enemy.ConfigureTactics(role, transform.position, roomSize, site.marker.positions, game.generator.Region);
             }
             else enemy.ConfigureDungeon((site.heavy ? 100 : 40) * ExpeditionBalance.EnemyHealth(game.Depth));
             enemy.SetEncounter(this, ExpeditionBalance.EnemyDamage(game.Depth));

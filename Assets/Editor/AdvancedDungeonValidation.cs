@@ -208,7 +208,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var room = Game.rooms[index];
         Vector3 inward = (room.transform.position - Game.rooms[0].transform.position).normalized;
         var entry = room.entrances.Single(door => Vector3.Dot(door.forward, inward) > .9f);
-        float approachDistance = movement == Key.LeftAlt ? 3.8f : 4.55f;
+        float approachDistance = movement == Key.C ? 3.8f : 4.55f;
         Move(entry.position - entry.forward * approachDistance + Vector3.up * .01f, entry.eulerAngles.y);
         yield return new WaitForSecondsRealtime(.20f);
         Check(!room.Started && room.AliveCount == 0 && room.GetComponentsInChildren<EnemyArrivalEffect>().Length == 0,
@@ -218,7 +218,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Keys(Key.W, movement);
         float limit = Time.realtimeSinceStartup + 3;
         while (!room.Started && Time.realtimeSinceStartup < limit) yield return null;
-        bool fastEntry = movement == Key.LeftAlt
+        bool fastEntry = movement == Key.C
             ? Game.player.CurrentStamina < Game.player.maxStamina - Game.player.dodgeStaminaCost * .75f : Game.player.IsSprinting;
         Keys();
         Check(Game.ActiveRoomIndex == index && room.Spawning && room.Residents.Length == 0 && room.gates.All(gate => gate.activeSelf),
@@ -227,14 +227,14 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Check(room.WaveCount > 1 || string.IsNullOrEmpty(notice.text), "Ordinary combat room entry does not display tactics text");
         float firstAttackDelay = room.FirstAttackAllowedAt - Time.time;
         Check(fastEntry && firstAttackDelay > 1.1f,
-            "A real " + (movement == Key.LeftAlt ? "dodge" : "sprint") + " entry leaves the player time before the room's first possible attack"
+            "A real " + (movement == Key.C ? "dodge" : "sprint") + " entry leaves the player time before the room's first possible attack"
             + (!fastEntry || firstAttackDelay <= 1.1f ? $" (stamina {Game.player.CurrentStamina:F1}, delay {firstAttackDelay:F2}s)" : ""));
         Check(room.GetComponentsInChildren<EnemyArrivalEffect>().Length == room.AliveCount,
             "Each spawn site shows a rune and energy column before the actor materializes");
         Check(room.GetComponentsInChildren<EnemyArrivalEffect>().All(effect => effect.TryGetComponent<AudioSource>(out var source)
             && source.spatialBlend == 1 && source.clip != null), "Arrival sounds come from the exact spawn sites in three-dimensional space");
         Vector3 blocked = default;
-        if (movement == Key.LeftAlt)
+        if (movement == Key.C)
         {
             blocked = room.GetComponentsInChildren<EnemyArrivalEffect>()[0].transform.position;
             Move(blocked + Vector3.up * .08f, entry.eulerAngles.y);
@@ -244,7 +244,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         yield return WaitForSpawns(room);
         Check(room.Residents.Length > 0 && room.Residents.All(enemy => enemy.ShotsFired == 0),
             "Spawned actors have their normal aiming window before any shot");
-        if (movement == Key.LeftAlt)
+        if (movement == Key.C)
             Check(room.Residents.All(enemy => Vector2.Distance(new Vector2(enemy.Anchor.x, enemy.Anchor.z), new Vector2(blocked.x, blocked.z)) >= 2.98f),
                 "Standing inside a marked spawn forces a second, safely separated arrival cue");
         Freeze();
@@ -268,12 +268,12 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         floor.transform.position = lane + new Vector3(0, -.31f, 0); floor.transform.localScale = new Vector3(80, .5f, 240);
         Move(lane); yield return new WaitForSecondsRealtime(.2f);
         float standingHeight = capsule.height, standingEye = player.playerCamera.localPosition.y, foot = capsule.bounds.min.y;
-        Keys(Key.C); yield return new WaitForSecondsRealtime(.3f);
-        Check(player.IsCrouching && capsule.height < standingHeight - .5f && player.playerCamera.localPosition.y < standingEye - .6f, "C key lowers the real capsule and first-person camera");
+        Keys(Key.LeftCtrl); yield return new WaitForSecondsRealtime(.3f);
+        Check(player.IsCrouching && capsule.height < standingHeight - .5f && player.playerCamera.localPosition.y < standingEye - .6f, "Left Ctrl lowers the real capsule and first-person camera");
         Check(Mathf.Abs(capsule.bounds.min.y - foot) < .08f, "Crouching preserves the player's feet on the floor");
         Check(!Physics.Raycast(player.transform.position + new Vector3(-3, 1.7f, 0), Vector3.right, out _, 6, ~0, QueryTriggerInteraction.Ignore)
             && Physics.Raycast(player.transform.position + new Vector3(-3, .65f, 0), Vector3.right, out var lowHit, 6, ~0, QueryTriggerInteraction.Ignore) && lowHit.rigidbody == body, "Crouched collision avoids a high shot while retaining a lower hitbox");
-        Keys(Key.C, Key.W, Key.LeftShift); yield return new WaitForSecondsRealtime(.6f);
+        Keys(Key.LeftCtrl, Key.W, Key.LeftShift); yield return new WaitForSecondsRealtime(.6f);
         Check(!player.IsSprinting && new Vector2(body.linearVelocity.x, body.linearVelocity.z).magnitude <= player.crouchSpeed + .2f && player.CurrentStamina > 99, "Crouch movement is slower and cannot sprint or drain stamina");
         var roof = GameObject.CreatePrimitive(PrimitiveType.Cube); roof.name = "Low Ceiling Test";
         roof.transform.position = player.transform.position + Vector3.up * 1.5f; roof.transform.localScale = new Vector3(4, .3f, 4); Physics.SyncTransforms();
@@ -304,9 +304,9 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         automatic.ResetAmmo();
         Mouse(true); yield return new WaitForSecondsRealtime(.1f);
         int beforeDodge = automatic.currentClip;
-        Keys(Key.W, Key.LeftAlt); yield return new WaitForSecondsRealtime(.1f);
+        Keys(Key.W, Key.C); yield return new WaitForSecondsRealtime(.1f);
         float afterDodge = player.maxStamina - player.dodgeStaminaCost;
-        Check(player.IsDodging && capsule.height < standingHeight - .7f && Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Alt starts a low directional dodge and consumes its configured stamina");
+        Check(player.IsDodging && capsule.height < standingHeight - .7f && Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "C starts a low directional dodge and consumes its configured stamina");
         yield return new WaitForSecondsRealtime(.20f);
         Check(player.IsDodging && beforeDodge < automatic.magazineSize && automatic.currentClip <= beforeDodge - 2,
             "Holding fire before Alt continues firing multiple actual rounds during the dodge");
@@ -315,19 +315,19 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var weapon = Game.weapons.GetCurrentWeapon();
         yield return new WaitForSecondsRealtime(.30f);
         Check(!player.IsDodging && player.transform.position.z - lane.z > 3.8f && player.transform.position.z - lane.z < 6.5f, "A dodge travels a short distance then returns to normal movement");
-        Check(Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Holding Alt does not automatically repeat dodge or spend more stamina");
-        Keys(); yield return new WaitForSecondsRealtime(.04f); Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.08f);
+        Check(Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Holding C does not automatically repeat dodge or spend more stamina");
+        Keys(); yield return new WaitForSecondsRealtime(.04f); Keys(Key.C); yield return new WaitForSecondsRealtime(.08f);
         Check(!player.IsDodging && Mathf.Abs(player.CurrentStamina - afterDodge) < .5f, "Recovery time blocks an immediate second dodge");
 
-        Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.D, Key.LeftAlt); yield return new WaitForSecondsRealtime(.22f);
+        Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.D, Key.C); yield return new WaitForSecondsRealtime(.22f);
         Check(player.IsDodging && player.transform.position.x - lane.x > 1.8f && Mathf.Abs(player.transform.position.z - lane.z) < .2f, "Directional input makes dodge move sideways instead of always forward");
-        Keys(Key.D, Key.LeftAlt, Key.Space); yield return new WaitForSecondsRealtime(.08f);
+        Keys(Key.D, Key.C, Key.Space); yield return new WaitForSecondsRealtime(.08f);
         Check(player.transform.position.y < lane.y + .12f, "Jump input cannot stack an airborne launch onto a dodge");
 
         Move(lane); yield return new WaitForSecondsRealtime(.2f);
         var wall = GameObject.CreatePrimitive(PrimitiveType.Cube); wall.name = "Dodge Wall Test";
         wall.transform.position = lane + new Vector3(0, 1.5f, 2); wall.transform.localScale = new Vector3(4, 3, .12f); Physics.SyncTransforms();
-        Keys(Key.W, Key.LeftAlt); yield return new WaitForSecondsRealtime(.4f);
+        Keys(Key.W, Key.C); yield return new WaitForSecondsRealtime(.4f);
         Check(!player.IsDodging && capsule.bounds.max.z <= wall.GetComponent<Collider>().bounds.min.z + .04f, "Dodge stops at a thin wall instead of tunneling through it");
         Object.Destroy(wall); yield return null;
 
@@ -335,10 +335,10 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         int dodges = Mathf.FloorToInt(player.maxStamina / player.dodgeStaminaCost);
         for (int i = 0; i < dodges; i++)
         {
-            Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.10f); Keys();
+            Keys(Key.C); yield return new WaitForSecondsRealtime(.10f); Keys();
             yield return new WaitForSecondsRealtime(player.dodgeDuration + player.dodgeRecovery - .065f);
         }
-        Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.08f);
+        Keys(Key.C); yield return new WaitForSecondsRealtime(.08f);
         Check(!player.IsDodging && player.CurrentStamina < player.dodgeStaminaCost, "Insufficient stamina prevents another dodge even after recovery");
 
         Keys(); float beforePickup = player.CurrentStamina;
@@ -354,7 +354,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         yield return new WaitForSecondsRealtime(.12f);
         Check(supply == null && player.CurrentStamina == player.maxStamina, "Supply cube stamina recovery is capped at the player's maximum");
 
-        Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.LeftAlt); yield return new WaitForSecondsRealtime(.1f);
+        Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.C); yield return new WaitForSecondsRealtime(.1f);
         Game.ui.ShowPause(); Vector3 pausedPosition = player.transform.position; float pausedStamina = player.CurrentStamina;
         Keys(); yield return new WaitForSecondsRealtime(1.5f);
         Check(!player.IsDodging && Vector3.Distance(player.transform.position, pausedPosition) < .02f && Mathf.Abs(player.CurrentStamina - pausedStamina) < .01f, "Opening a menu cancels dodge and freezes stamina and movement");
@@ -362,7 +362,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         Check(!player.IsDodging, "Closing a menu does not resume stale dodge input");
 
         Move(lane); yield return new WaitForSecondsRealtime(.2f); Keys(Key.LeftCtrl); yield return new WaitForSecondsRealtime(.2f);
-        Check(player.IsCrouching, "Ctrl also reaches the crouch callback");
+        Check(player.IsCrouching, "Left Ctrl reaches the crouch callback");
         Move(lane); yield return new WaitForSecondsRealtime(.2f);
         Check(!player.IsCrouching && !player.IsDodging && capsule.height == standingHeight && player.CurrentStamina == player.maxStamina, "Respawn resets posture, cooldown and stamina");
         Keys(Key.Space); yield return new WaitForSecondsRealtime(.12f); float upward = body.linearVelocity.y;
@@ -375,6 +375,37 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     IEnumerator Test()
     {
         yield return new WaitForSecondsRealtime(1); Pair(); yield return new WaitForSecondsRealtime(.2f);
+        if (Environment.GetEnvironmentVariable("DUNGEON_ARMORY_UI_ONLY") == "1")
+        {
+            yield return TestArmoryPresentation();
+            Game.DepthOverride = 1;
+            Game.SeedOverride = 101;
+            Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0);
+            yield return TestExplorationHud();
+            Game.ReturnToHub();
+            yield return TestDepthSelection();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_QUARRY_SUPPLY_CONTROLS_ONLY") == "1")
+        {
+            yield return TestQuarryRockCollisions();
+            yield return TestSealedPassageAndPickupReload();
+            yield return TestAntechamberSupply();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_PASSAGE_RELOAD_ONLY") == "1")
+        {
+            yield return TestSealedPassageAndPickupReload();
+            yield return TestDungeonBiomes();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_AMMO_START_ONLY") == "1")
+        {
+            yield return TestAmmoAndStartingPistol();
+            yield return TestExpeditionMagazine();
+            yield return TestGunfirePool();
+            yield break;
+        }
         if (Environment.GetEnvironmentVariable("DUNGEON_ARRIVAL_ROOM_ONLY") == "1")
         {
             yield return TestExpeditionArrivalRooms();
@@ -392,6 +423,22 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         {
             yield return TestDungeonBiomes();
             yield return TestAdditionalBossPatterns();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_TWIN_MOVEMENT_ONLY") == "1")
+        {
+            yield return TestTwinArenaMovement();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_BOSS_SIGNATURES_ONLY") == "1")
+        {
+            yield return TestBossSignatures();
+            yield return TestTwinArenaMovement();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_GHOST_REFLECTIONS_ONLY") == "1")
+        {
+            yield return TestGhostReflections();
             yield break;
         }
         if (Environment.GetEnvironmentVariable("DUNGEON_TEN_BOSSES_ONLY") == "1")
@@ -430,6 +477,18 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             yield return TestJungleBranchProgression();
             yield return TestAshRouteProgression();
             yield return TestShieldEncounter();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_DESERT_DENSITY_ONLY") == "1")
+        {
+            yield return TestDesertLayout();
+            yield return TestDesertWaveProgression();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_REGION_ROSTERS_ONLY") == "1")
+        {
+            yield return TestRegionalEncounters();
+            yield return TestDungeonBiomes();
             yield break;
         }
         if (Environment.GetEnvironmentVariable("DUNGEON_MIMIC_WALK_ONLY") == "1")
@@ -514,8 +573,8 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var snipers = Enemies.Where(e => e.role == EnemyRole.Sniper).ToArray();
         Check(snipers.Length == 2 && snipers.All(e => e.transform.position.y > 3.3f), "Two snipers spawn on the upper balcony");
         Move(galleryRoom.transform.position + new Vector3(0, .06f, -12)); yield return new WaitForSecondsRealtime(.2f); Capture("gallery-ground");
-        Keys(Key.C); yield return new WaitForSecondsRealtime(.3f); Capture("player-crouch");
-        Keys(); yield return new WaitForSecondsRealtime(.3f); Keys(Key.D, Key.LeftAlt); yield return new WaitForSecondsRealtime(.12f); Capture("player-dodge");
+        Keys(Key.LeftCtrl); yield return new WaitForSecondsRealtime(.3f); Capture("player-crouch");
+        Keys(); yield return new WaitForSecondsRealtime(.3f); Keys(Key.D, Key.C); yield return new WaitForSecondsRealtime(.12f); Capture("player-dodge");
         Move(galleryRoom.transform.position + new Vector3(0, .06f, -12));
         Move(galleryRoom.transform.position + new Vector3(15, .06f, -9.2f)); yield return new WaitForSecondsRealtime(.2f);
         Keys(Key.W); yield return new WaitForSecondsRealtime(4.2f); Keys(); yield return new WaitForSecondsRealtime(.2f);
@@ -619,7 +678,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var antechamber = Game.rooms[Game.rooms.Length - 2];
         var antechamberSupply = CheckAntechamberCrate(antechamber);
         Kill(); graph = Game.generator.Layout.nodes.Select(n => n.neighbors).ToArray();
-        yield return TestRoomArrival(Game.rooms[0].connections.Single(index => index != Game.generator.Layout.ArrivalIndex), Key.LeftAlt);
+        yield return TestRoomArrival(Game.rooms[0].connections.Single(index => index != Game.generator.Layout.ArrivalIndex), Key.C);
         foreach (int next in DungeonLayout.Route(graph, 0, Game.rooms.Length - 1).Skip(1).Where(i => Game.rooms[i].template != RoomTemplate.BossArena)) { yield return Enter(next); Kill(); }
         Game.EnterRoom(antechamber.roomIndex);
         Check(antechamber.GetComponentsInChildren<PickupItem>().Single() == antechamberSupply,

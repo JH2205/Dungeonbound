@@ -71,7 +71,7 @@ namespace FPSGame
                 }
 
             if (room.template == RoomTemplate.Entry)
-                room.displayName = jungle ? "밀림 초소" : ash ? "협곡 진입로" : "사암 관문";
+                room.displayName = jungle ? "사원 입구" : ash ? "채석장 입구" : "사암 관문";
         }
 
         void PlantPalm(DungeonRoom room, Transform parent, Vector3 offset, Vector3 size, float yaw)
@@ -104,6 +104,7 @@ namespace FPSGame
         {
             var rock = Scenery("RegionSandstone", null, offset, size, yaw, parent);
             if (rock == null) return null;
+            if (ash) AddSceneryMeshColliders(rock);
             Color tint = ash ? new Color(.52f, .36f, .38f) : new Color(1, .66f, .37f);
             foreach (var renderer in rock.GetComponentsInChildren<MeshRenderer>())
             {

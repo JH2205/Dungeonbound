@@ -473,17 +473,6 @@
                 },
                 {
                     "name": "",
-                    "id": "36e52cba-0905-478e-a818-f4bfcb9f3b9a",
-                    "path": "<Keyboard>/c",
-                    "interactions": "",
-                    "processors": "",
-                    "groups": "Keyboard&Mouse",
-                    "action": "Crouch",
-                    "isComposite": false,
-                    "isPartOfComposite": false
-                },
-                {
-                    "name": "",
                     "id": "46a967f4-fa1e-41f1-8e35-d9442ae55591",
                     "path": "<Keyboard>/leftCtrl",
                     "interactions": "",
@@ -496,7 +485,18 @@
                 {
                     "name": "",
                     "id": "ef8e79cb-49b6-4cf3-b1fa-d569ba62f6f7",
-                    "path": "<Keyboard>/leftAlt",
+                    "path": "<Keyboard>/c",
+                    "interactions": "",
+                    "processors": "",
+                    "groups": "Keyboard&Mouse",
+                    "action": "Dodge",
+                    "isComposite": false,
+                    "isPartOfComposite": false
+                },
+                {
+                    "name": "",
+                    "id": "7470ac99-5547-4f0e-bb44-2d75f4655f90",
+                    "path": "<Mouse>/backButton",
                     "interactions": "",
                     "processors": "",
                     "groups": "Keyboard&Mouse",

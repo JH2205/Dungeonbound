@@ -32,13 +32,8 @@ namespace FPSGame
                                 new Vector3(2.3f, 1.32f, 1.7f), frame.eulerAngles.y - side * 64, frame);
                     break;
                 case BossKind.Twins:
-                    foreach (int side in new[] { -1, 1 })
-                    {
-                        Color color = side == -1 ? BossBrain.Crimson : BossBrain.Ivory;
-                        AccentLight(frame, new Vector3(side * 13, 5.8f, 27), 30, 5.8f, color);
-                        FoundryBlock(frame, "Twin Emblem", new Vector3(side * 14, .035f, 18),
-                            new Vector3(12.5f, .03f, .32f), color, 35 * side, false);
-                    }
+                    AccentLight(frame, new Vector3(-13, 5.8f, 27), 30, 5.8f, BossBrain.Crimson);
+                    AccentLight(frame, new Vector3(13, 5.8f, 27), 30, 5.8f, BossBrain.Ivory);
                     break;
                 case BossKind.Ghost:
                     fill.color = new Color(.65f, .63f, .94f);

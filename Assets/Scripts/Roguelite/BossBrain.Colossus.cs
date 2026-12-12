@@ -136,7 +136,7 @@ namespace FPSGame
             ActionName = "제련소의 거신 각성";
             rimLight.range = 26;
             rimLight.intensity = 4;
-            yield return new WaitForSeconds(.65f);
+            yield return new WaitForSeconds(.57f);
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
                 if (PhaseTwo && !phaseTwoAnnounced)
@@ -151,8 +151,9 @@ namespace FPSGame
                 }
 
                 if (AttacksCompleted > 0) yield return AdvanceColossus();
-                int pattern = AttacksCompleted % (PhaseTwo ? 6 : 5);
-                if (pattern == 0) yield return FoundrySlam((AttacksCompleted / 3 & 1) == 0 ? leftArm : rightArm);
+                int pattern = RegularAttackIndex % (PhaseTwo ? 6 : 5);
+                if (SignatureDue) yield return FightSignature();
+                else if (pattern == 0) yield return FoundrySlam((RegularAttackIndex / 3 & 1) == 0 ? leftArm : rightArm);
                 else if (pattern == 1) yield return FoundrySweep();
                 else if (pattern == 2) yield return FoundryWave();
                 else if (pattern == 3) yield return FoundryFlares();
@@ -199,7 +200,7 @@ namespace FPSGame
             ActionName = "거신 이동";
             Quaternion before = transform.rotation;
             Quaternion facing = Quaternion.LookRotation(direction);
-            float duration = Mathf.Max(.8f, distance / (PhaseTwo ? 6.7f : 5.4f));
+            float duration = Mathf.Max(.65f, distance / (PhaseTwo ? 8f : 6.6f));
             int steps = Mathf.Max(1, Mathf.RoundToInt(distance / 3.7f));
             int lastStep = -1;
             for (float elapsed = 0; elapsed < duration; elapsed += Time.deltaTime)
@@ -368,7 +369,7 @@ namespace FPSGame
             ActionName = label + " · 약점 피해 +80%";
             rimLight.color = new Color(1, .68f, .23f);
             rimLight.intensity = 7;
-            yield return new WaitForSeconds(duration);
+            yield return new WaitForSeconds(Mathf.Max(1.55f, duration * recoveryScale));
             CloseColossusWeakPoints();
             rimLight.color = Encounter.AccentColor;
             rimLight.intensity = PhaseTwo ? 5 : 4;

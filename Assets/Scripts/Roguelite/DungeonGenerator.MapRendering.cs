@@ -192,6 +192,7 @@ namespace FPSGame
 
         void OnDestroy()
         {
+            ruinsVisibility?.Dispose();
             ClearMapRendering();
             foreach (var mesh in hubMeshes) ReleaseRenderingAsset(mesh);
             hubMeshes.Clear();

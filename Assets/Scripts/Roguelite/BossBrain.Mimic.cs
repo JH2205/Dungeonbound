@@ -18,7 +18,7 @@ namespace FPSGame
             bool enraged = PhaseTwo;
             int attack = Pool.NextAttack();
             CurrentPattern = BossPattern.None;
-            int pattern = AttacksCompleted % (enraged ? 7 : 6);
+            int pattern = RegularAttackIndex % (enraged ? 7 : 6);
             switch (pattern)
             {
                 case 0:
@@ -65,11 +65,16 @@ namespace FPSGame
                     break;
             }
 
+            yield return MimicRecovery(enraged);
+        }
+
+        IEnumerator MimicRecovery(bool enraged)
+        {
             SetChestOpening(1);
             CounterOpen = true;
             customArmor = 1;
             Encounter.Game.Sound.PlayAt(DungeonSound.Armor, transform.position, .68f, 61, .76f);
-            yield return new WaitForSeconds(enraged ? 1.02f : 1.40f);
+            yield return new WaitForSeconds(Mathf.Max(.90f, (enraged ? 1.02f : 1.40f) * recoveryScale));
             CounterOpen = false;
             customArmor = MimicArmor;
             SetChestOpening(.08f);

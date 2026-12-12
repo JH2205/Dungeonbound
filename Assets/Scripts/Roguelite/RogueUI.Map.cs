@@ -24,9 +24,10 @@ namespace FPSGame
 
         void BuildMapHUD(RectTransform parent)
         {
-            mapRoot = Box(parent, new Vector2(-34, -91), new Vector2(280, 248), Vector2.one, new Color(.035f, .055f, .09f, .91f));
+            mapRoot = Plate(parent, new Vector2(-34, -91), new Vector2(280, 248), Vector2.one, new Color(.04f, .06f, .09f, .92f),
+                new Color(.52f, .66f, .78f, .50f));
             mapRoot.name = "Dungeon Map";
-            var title = Label(mapRoot, "유적 지도", new Vector2(14, -7), new Vector2(128, 29), 17, Vector2.up);
+            var title = Label(mapRoot, "지도", new Vector2(14, -7), new Vector2(128, 29), 17, Vector2.up);
             title.name = "Map Title";
             Label(mapRoot, "내 위치", new Vector2(-13, -7), new Vector2(55, 29), 14, Vector2.one, TextAlignmentOptions.Right).color = muted;
             Box(mapRoot, new Vector2(14, -39), new Vector2(252, 1), Vector2.up, new Color(.35f, .46f, .57f, .54f));
@@ -121,9 +122,9 @@ namespace FPSGame
                     RoomTemplate.FungalCave => "동",
                     RoomTemplate.FloodedCrypt => "묘",
                     RoomTemplate.Treasury => "보",
-                    RoomTemplate.DesertBasin or RoomTemplate.DesertRidge => "파",
+                    RoomTemplate.DesertBasin => "격전",
                     RoomTemplate.JungleBridge => "2F",
-                    RoomTemplate.AshBastion => "보루",
+                    RoomTemplate.AshBastion => "진지",
                     _ => ""
                 };
                 if (node.index == arenaIndex)
@@ -150,7 +151,7 @@ namespace FPSGame
         void LateUpdate()
         {
             var game = Game;
-            bool show = game != null && game.IsPlaying && !game.Generating && !game.CinematicActive && mapNodes.Count > 0;
+            bool show = game != null && game.IsPlaying && !game.Generating && !game.CinematicActive && OpenPanel.Length == 0 && mapNodes.Count > 0;
             if (mapRoot.gameObject.activeSelf != show) mapRoot.gameObject.SetActive(show);
             if (!show) return;
 
@@ -165,6 +166,7 @@ namespace FPSGame
 
         void OnDestroy()
         {
+            ReleaseInterfaceSprites();
             if (mapDotSprite != null) Destroy(mapDotSprite);
             if (mapDotTexture != null) Destroy(mapDotTexture);
         }

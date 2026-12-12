@@ -204,6 +204,17 @@ namespace FPSGame
             return prop;
         }
 
+        static void AddSceneryMeshColliders(GameObject scenery)
+        {
+            if (scenery == null) return;
+            foreach (var filter in scenery.GetComponentsInChildren<MeshFilter>())
+            {
+                if (filter.sharedMesh == null) continue;
+                // 렌더링용 정적 배칭 전에 원본 메시를 충돌체에 연결한다.
+                filter.gameObject.AddComponent<MeshCollider>().sharedMesh = filter.sharedMesh;
+            }
+        }
+
         static void TintScenery(GameObject item, Color tint, float smoothness)
         {
             var properties = new MaterialPropertyBlock();

@@ -48,26 +48,33 @@ public static class RogueWeaponAssets
             foreach (var renderer in weapon.GetComponentsInChildren<Renderer>(true)) renderer.enabled = false;
             var gun = Create(Models[index], weapon.transform);
             gun.name = "AssetGun";
-            Align(gun, weapon.transform, new[] { .62f, .88f, .76f, 1.06f }[index]);
-            // 화면 오른쪽 아래의 총구가 조준점 쪽을 향하도록 배치
             Vector3 target = manager.playerCamera.transform.InverseTransformPoint(weapon.transform.position);
             report.AppendLine(weapon.name + " original root=" + target.ToString("F3") + " holder=" + (weapon.weaponHolder != null ? weapon.weaponHolder.name : "null"));
             var camera = manager.playerCamera.transform;
-            var targetTip = new Vector3(.23f, -.18f, new[] { .82f, .98f, .9f, 1.1f }[index]);
-            Vector3 worldTarget = camera.TransformPoint(targetTip);
-            Vector3 desiredDirection = (camera.TransformPoint(new Vector3(0, 0, 25)) - worldTarget).normalized;
-            var rotation = Quaternion.FromToRotation(weapon.transform.forward, desiredDirection);
-            gun.transform.rotation = rotation * gun.transform.rotation;
-            var worldTip = weapon.transform.TransformPoint(TipAlong(gun, weapon.transform, weapon.transform.InverseTransformDirection(desiredDirection)));
-            gun.transform.position += worldTarget - worldTip;
-            SetMuzzle(weapon, gun, desiredDirection);
+            PositionPlayerGun(weapon, gun, camera, index);
             foreach (var renderer in gun.GetComponentsInChildren<Renderer>(true))
             { renderer.enabled = true; renderer.shadowCastingMode = ShadowCastingMode.Off; renderer.receiveShadows = false; }
             report.AppendLine(Models[index] + " muzzle=" + camera.InverseTransformPoint(weapon.muzzlePoint.position).ToString("F4") + " forward=" + camera.InverseTransformDirection(weapon.muzzlePoint.forward).ToString("F4"));
         }
+        manager.startingWeaponIndex = 0;
+        for (int index = 0; index < manager.weapons.Length; index++)
+            manager.weapons[index].gameObject.SetActive(index == manager.startingWeaponIndex);
         manager.switchDuration = .22f;
         Directory.CreateDirectory("Validation");
         File.WriteAllText("Validation/weapon-assets-setup.txt", report.ToString());
+    }
+
+    static void PositionPlayerGun(WeaponController weapon, GameObject gun, Transform camera, int index)
+    {
+        Align(gun, weapon.transform, new[] { .62f, .88f, .76f, 1.06f }[index]);
+        // 화면 오른쪽 아래의 총구가 조준점 쪽을 향하도록 배치한다.
+        var targetTip = new Vector3(.23f, -.18f, new[] { .82f, .98f, .9f, 1.1f }[index]);
+        Vector3 worldTarget = camera.TransformPoint(targetTip);
+        Vector3 desiredDirection = (camera.TransformPoint(new Vector3(0, 0, 25)) - worldTarget).normalized;
+        gun.transform.rotation = Quaternion.FromToRotation(weapon.transform.forward, desiredDirection) * gun.transform.rotation;
+        var worldTip = weapon.transform.TransformPoint(TipAlong(gun, weapon.transform, weapon.transform.InverseTransformDirection(desiredDirection)));
+        gun.transform.position += worldTarget - worldTip;
+        SetMuzzle(weapon, gun, desiredDirection);
     }
 
     public static void ApplyEnemy(EnemyAI enemy, bool heavy, string modelOverride = null)

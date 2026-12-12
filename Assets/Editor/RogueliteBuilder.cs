@@ -58,6 +58,7 @@ public static partial class RogueliteBuilder
         player.transform.position = new Vector3(0, .06f, -5);
         player.transform.rotation = Quaternion.identity;
         RogueWeaponAssets.ApplyPlayer(weapons);
+        weapons.weapons[0].maxReserveAmmo = weapons.weapons[0].magazineSize * 4;
 
         var rootGame = new GameObject("Roguelite Game");
         var game = rootGame.AddComponent<RogueliteGame>();
@@ -76,7 +77,7 @@ public static partial class RogueliteBuilder
         game.rooms = new DungeonRoom[4];
         for (int i = 0; i < 4; i++) game.rooms[i] = BuildRoom(i, new Vector3(100, 0, i * 36), dungeon.transform);
         for (int i = 0; i < 3; i++) BuildCorridor(new Vector3(100, 0, 18 + i * 36), dungeon.transform);
-        game.returnPortal = Portal("이동 포탈", new Vector3(100, 0, 118), dungeon.transform, InteractionKind.Return, "다음 깊이 또는 거점 귀환 선택");
+        game.returnPortal = Portal(DungeonNames.Passage, new Vector3(100, 0, 118), dungeon.transform, InteractionKind.Return, "하강 또는 귀환");
         game.returnPortal.SetActive(false);
         var light = new GameObject("Moonlight").AddComponent<Light>();
         light.type = LightType.Directional; light.intensity = 1.3f; light.color = new Color(.88f, .92f, 1);
@@ -130,10 +131,10 @@ public static partial class RogueliteBuilder
             Proxy("Hub Boundary", new Vector3(side * 16, 2, 0), new Vector3(.8f, 4, 32), root);
             Proxy("Hub Boundary", new Vector3(0, 2, side * 16), new Vector3(32, 4, .8f), root);
         }
-        Stall(new Vector3(-7, 0, 5), root, InteractionKind.Shop, "무기 상점", "영구 무기 해금 · " + string.Join(" / ", RogueliteGame.WeaponPrices.Skip(1)) + "골드", "Skeleton_Rogue");
-        Stall(new Vector3(7, 0, 5), root, InteractionKind.Upgrades, "유물 작업대", "체력 · 공격력 · 예비 탄약 강화", "Skeleton_Mage");
-        Portal("유적 입구", new Vector3(0, 0, 12), root, InteractionKind.DungeonEntrance, "흑철 유적에 입장");
-        Sign("잔불 거점", new Vector3(0, 4.2f, 15), new Vector2(11, 1.2f), 6, root);
+        Stall(new Vector3(-7, 0, 5), root, InteractionKind.Shop, DungeonNames.Armory, "가격 " + string.Join(" / ", RogueliteGame.WeaponPrices.Skip(1)) + "골드", "Skeleton_Rogue");
+        Stall(new Vector3(7, 0, 5), root, InteractionKind.Upgrades, DungeonNames.Workshop, "체력 · 공격력 · 탄약 강화", "Skeleton_Mage");
+        Portal(DungeonNames.Entrance, new Vector3(0, 0, 12), root, InteractionKind.DungeonEntrance, "깊이 선택");
+        Sign(DungeonNames.Hub, new Vector3(0, 4.2f, 15), new Vector2(11, 1.2f), 6, root);
         for (int side = -1; side <= 1; side += 2)
         {
             PlaceFit("barrel_large", new Vector3(side * 12, 0, 8), new Vector3(1.4f, 1.7f, 1.4f), 0, root, true);
@@ -150,7 +151,9 @@ public static partial class RogueliteBuilder
     static void Stall(Vector3 position, Transform root, InteractionKind kind, string title, string detail, string character)
     {
         var station = new GameObject(title); station.transform.SetParent(root); station.transform.position = position - Vector3.forward;
-        var interaction = station.AddComponent<RogueInteractable>(); interaction.kind = kind; interaction.prompt = title + " 이용"; interaction.focusOffset = Vector3.up * 1.4f;
+        var interaction = station.AddComponent<RogueInteractable>(); interaction.kind = kind;
+        interaction.prompt = kind == InteractionKind.Shop ? "무기 구매 및 개조" : "영구 강화";
+        interaction.focusOffset = Vector3.up * 1.4f;
         PlaceFit("table_medium", position, new Vector3(4, 1.2f, 1.5f), 0, root, true);
         PlaceFit("shelf_large", position + new Vector3(0, 0, 4), new Vector3(4, 3, 1), 0, root, true);
         PlaceFit("chest", position + new Vector3(-2.8f, 0, 1), new Vector3(1.5f, 1.1f, 1.2f), -20, root, true);

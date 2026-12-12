@@ -193,10 +193,15 @@ namespace FPSGame
         {
             if (weaponNameText != null)
             {
+                if (RogueliteGame.Instance != null && currentWeaponIndex >= 0 && currentWeaponIndex < RogueliteGame.WeaponNames.Length)
+                {
+                    weaponNameText.text = RogueliteGame.WeaponNames[currentWeaponIndex];
+                    return;
+                }
                 string weaponName = "WEAPON";
                 switch (currentWeaponIndex)
                 {
-                    case 0: weaponName = "PISTOL / RIFLE"; break;
+                    case 0: weaponName = "PISTOL"; break;
                     case 1: weaponName = "SHOTGUN"; break;
                     case 2: weaponName = "MACHINE GUN"; break;
                     case 3: weaponName = "SNIPER RIFLE"; break;
@@ -252,21 +257,17 @@ namespace FPSGame
         }
 
         // 각 무기의 최대 예비 탄약을 기준으로 일정 비율 보충
-        public void CollectAmmo(float percent)
+        public void CollectAmmo(float percent, bool refillAllMagazines = false)
         {
-            if (percent > 0)
+            for (int i = 0; i < weapons.Length; i++)
             {
-                foreach (var w in weapons)
-                {
-                    if (w != null)
-                    {
-                        int refillAmount = Mathf.RoundToInt(w.maxReserveAmmo * percent);
-                        w.AddReserveAmmo(refillAmount);
-                    }
-                }
+                var weapon = weapons[i];
+                if (weapon == null) continue;
+                if (percent > 0)
+                    weapon.AddReserveAmmo(Mathf.RoundToInt(weapon.maxReserveAmmo * percent));
+                if (refillAllMagazines || i == currentWeaponIndex)
+                    weapon.RefillMagazine();
             }
-            if (currentWeaponIndex >= 0 && currentWeaponIndex < weapons.Length)
-                weapons[currentWeaponIndex]?.RefillMagazine();
             UpdateAmmoUI();
         }
 

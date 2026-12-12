@@ -31,6 +31,10 @@ namespace FPSGame
         bool phaseTwoAnnounced;
         float fightStarted;
         float lastSound = -1, flashUntil, stepTravel;
+        int specialAttacks;
+        float recoveryScale;
+        int RegularAttackIndex => AttacksCompleted - specialAttacks;
+        bool SignatureDue => AttacksCompleted % 4 == 2;
         LineRenderer sight;
         Material sightMaterial;
         System.Random random;
@@ -43,8 +47,8 @@ namespace FPSGame
             float baseHealth = encounter.kind switch
             {
                 BossKind.Enforcer => 1800,
-                BossKind.Marksman => 1500,
-                BossKind.Wyvern => 1600,
+                BossKind.Marksman => 1680,
+                BossKind.Wyvern => 1780,
                 BossKind.Colossus => 2150,
                 BossKind.Mimic => 1820,
                 BossKind.Anglerfish => 1770,
@@ -54,6 +58,7 @@ namespace FPSGame
                 _ => 1700
             };
             health.Initialize(encounter, baseHealth * ExpeditionBalance.BossHealth(encounter.Game.Depth));
+            recoveryScale = ExpeditionBalance.BossRecovery(encounter.Game.Depth);
             random = new System.Random(encounter.generator.Layout.seed ^ 114);
             movementPath = new NavMeshPath();
             playerBody = Player.GetComponent<Rigidbody>();
@@ -133,7 +138,8 @@ namespace FPSGame
 
         void Update()
         {
-            if (agent != null && agent.enabled && agent.isOnNavMesh && agent.velocity.sqrMagnitude > 1)
+            if (agent != null && agent.enabled && Encounter.kind != BossKind.Twins
+                && agent.isOnNavMesh && agent.velocity.sqrMagnitude > 1)
             {
                 stepTravel += agent.velocity.magnitude * Time.deltaTime;
                 float stride = Encounter.State == BossEncounterState.Intro ? 3.65f : 3.05f;
@@ -151,6 +157,7 @@ namespace FPSGame
             health.Vulnerable = true;
             fightStarted = Time.time;
             FirstWarningTime = -1;
+            if (Encounter.kind == BossKind.Twins) StartTwinNavigation();
             StartCoroutine(Encounter.kind switch
             {
                 BossKind.Wyvern => FlyFight(),
@@ -173,8 +180,16 @@ namespace FPSGame
             if (flightAnimation != null) flightAnimation.Stop();
             if (colossusChest != null) CloseColossusWeakPoints();
             if (weapon != null && weapon.muzzleFlashLight != null) weapon.muzzleFlashLight.enabled = false;
-            if (sight != null) sight.enabled = false;
+            if (sight != null)
+            {
+                sight.enabled = false;
+                sight.positionCount = 2;
+            }
+            if (shieldPlate != null) shieldPlate.SetActive(false);
+            twinRelayReady = false;
+            ReleaseTwinRelay();
             StopMoving();
+            if (Encounter.kind == BossKind.Twins && agent != null) agent.enabled = false;
             ActionName = "종료";
         }
 
@@ -190,6 +205,14 @@ namespace FPSGame
                     rimLight.intensity = 5;
                     Encounter.Game.Sound.Play(DungeonSound.BossPhase, .65f);
                     yield return Attack(SignaturePattern());
+                }
+                else if (SignatureDue)
+                {
+                    previousPattern = CurrentPattern;
+                    counterReason = null;
+                    StopMoving();
+                    yield return FightSignature();
+                    AttacksCompleted++;
                 }
                 else
                 {
@@ -208,7 +231,7 @@ namespace FPSGame
             if (counterReason == null)
             {
                 ActionName = "회복 중";
-                yield return new WaitForSeconds(PhaseTwo ? .82f : 1.12f);
+                yield return new WaitForSeconds((PhaseTwo ? .82f : 1.12f) * recoveryScale);
                 yield break;
             }
 
@@ -217,7 +240,7 @@ namespace FPSGame
             rimLight.color = new Color(1, .70f, .25f);
             rimLight.intensity = 7;
             if (Encounter.kind == BossKind.Marksman && !MoveAroundPlayer(21, 39, 8)) MoveAroundPlayer(21, -39, 8);
-            yield return new WaitForSeconds(Encounter.kind == BossKind.Marksman ? 1.6f : 2);
+            yield return new WaitForSeconds(Mathf.Max(1.04f, (Encounter.kind == BossKind.Marksman ? 1.6f : 2) * recoveryScale));
             CounterOpen = false;
             rimLight.color = Encounter.AccentColor;
             rimLight.intensity = PhaseTwo ? 5 : 3;
@@ -233,7 +256,7 @@ namespace FPSGame
             float angle = (random.Next(2) == 0 ? -1 : 1) * (Encounter.kind == BossKind.Enforcer ? 12 : 52);
             float speed = Encounter.kind == BossKind.Enforcer ? 13 : Encounter.kind == BossKind.Marksman ? 10.5f : 8;
             if (!MoveAroundPlayer(range, angle, speed) && !MoveAroundPlayer(range, -angle, speed)) yield break;
-            float window = opening ? .52f : Encounter.kind == BossKind.Enforcer ? 1.12f : .85f;
+            float window = opening ? .52f : (Encounter.kind == BossKind.Enforcer ? 1.12f : .85f) * recoveryScale;
             for (float elapsed = 0; elapsed < window; elapsed += Time.deltaTime)
             {
                 if (!agent.pathPending && agent.remainingDistance < .6f) break;
@@ -242,9 +265,9 @@ namespace FPSGame
             StopMoving();
         }
 
-        bool MoveAroundPlayer(float range, float angle, float speed)
+        bool MoveAroundPlayer(float range, float angle, float speed, bool faceMovement = true)
         {
-            if (!agent.isOnNavMesh) return false;
+            if (agent == null || !agent.isOnNavMesh) return false;
             Vector3 at = Ground(Player.transform.position);
             Vector3 away = Vector3.ProjectOnPlane(transform.position - at, Vector3.up).normalized;
             if (away.sqrMagnitude < .01f) away = Encounter.facing * Vector3.forward;
@@ -255,7 +278,7 @@ namespace FPSGame
                 return false;
             agent.speed = speed;
             agent.isStopped = false;
-            agent.updateRotation = true;
+            agent.updateRotation = faceMovement;
             return agent.SetPath(movementPath);
         }
 

@@ -5,7 +5,7 @@ namespace FPSGame
     // 접촉 시 체력·탄약과 함께 스태미너를 보충
     public class PickupItem : MonoBehaviour
     {
-        public enum PickupType { Health, Ammo, Supply }
+        public enum PickupType { Health, Ammo, Supply, BossSupply }
         
         [Header("Pickup Setup")]
         public PickupType type;
@@ -51,6 +51,8 @@ namespace FPSGame
                 if (player == null || player.IsDead) return;
 
                 bool pickedUp = false;
+                bool fullRefill = type == PickupType.BossSupply;
+                bool supply = type == PickupType.Supply || fullRefill;
                 float reserveFraction = 0;
 
                 if (type == PickupType.Health)
@@ -66,18 +68,18 @@ namespace FPSGame
                         pickedUp = true;
                     }
                 }
-                else if (type == PickupType.Supply)
+                else if (supply)
                 {
-                    player.RestoreHealth(healthValue);
-                    reserveFraction = ammoValue;
+                    player.RestoreHealth(fullRefill ? player.maxHealth : healthValue);
+                    reserveFraction = fullRefill ? 1f : ammoValue;
                     pickedUp = true;
                 }
 
                 if (pickedUp)
                 {
                     collected = true;
-                    WeaponManager.Instance?.CollectAmmo(reserveFraction);
-                    player.RestoreStamina(staminaValue);
+                    WeaponManager.Instance?.CollectAmmo(reserveFraction, refillAllMagazines: supply);
+                    player.RestoreStamina(fullRefill ? player.maxStamina : staminaValue);
                     DungeonAudio.Current?.Play(DungeonSound.Supply, .61f);
                     PlayPickupEffect();
                     Destroy(gameObject);
@@ -116,7 +118,7 @@ namespace FPSGame
             
             Color particleColor = Color.cyan;
             if (type == PickupType.Health) particleColor = Color.green;
-            else if (type == PickupType.Supply) particleColor = new Color(1f, 0.6f, 0f);
+            else if (type is PickupType.Supply or PickupType.BossSupply) particleColor = new Color(1f, 0.6f, 0f);
             
             main.startColor = particleColor;
 

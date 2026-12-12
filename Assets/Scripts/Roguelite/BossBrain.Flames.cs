@@ -16,7 +16,7 @@ namespace FPSGame
             Vector3 start = Ground(transform.position);
             Vector3 axis = AttackAxis(start);
             yield return TurnRex(axis, .46f);
-            Warn(enraged ? "화석 야수 휩쓰는 화염" : "화석 야수 화염 브레스");
+            Warn(enraged ? "휩쓰는 화염" : "화염 분사");
             float sweep = enraged ? 26 : 0;
             Pool.Sector(start, axis, .15f, 29, 15 + sweep, 1.12f, 0, attack);
             Encounter.Game.Sound.PlayAt(DungeonSound.BossFuse, start, .90f, 82, .68f, 69);

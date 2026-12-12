@@ -43,19 +43,19 @@ namespace FPSGame
             : template == RoomTemplate.PillarCourt ? new Vector2(32, 38)
             : template == RoomTemplate.Fortress ? new Vector2(42, 38)
             : template == RoomTemplate.DesertBasin ? new Vector2(78, 72)
-            : template == RoomTemplate.DesertRidge ? new Vector2(72, 66)
+            : template == RoomTemplate.DesertRidge ? new Vector2(42, 38)
             : template == RoomTemplate.JungleBridge || template == RoomTemplate.JungleFork ? new Vector2(48, 46)
             : template == RoomTemplate.JungleGrove || template == RoomTemplate.JungleShrine ? new Vector2(40, 40)
             : template == RoomTemplate.AshPass ? new Vector2(28, 48)
             : template == RoomTemplate.AshBastion ? new Vector2(42, 36)
             : template == RoomTemplate.Arrival ? new Vector2(18, 18)
             : template == RoomTemplate.Treasury ? new Vector2(24, 26) : new Vector2(28, 28);
-        public string Title => fossil ? "화석 봉인소" : foundry ? "무너진 원형 제련소" : Titles[(int)template];
+        public string Title => fossil ? "화석 발굴장" : foundry ? "폐제련소" : Titles[(int)template];
         static readonly string[] Titles =
         {
-            "입구 경비실", "넓은 전투실", "기둥 정원", "갈라진 회랑", "2층 저격 회랑", "숨겨진 보상실", "마지막 요새",
-            "봉인의 전실", "보스 투기장", "균사 동굴", "침수 묘역", "모래 분지", "붉은 사암 벌판", "수관 갈림길",
-            "공중 회랑", "뿌리 숲", "합류 신전", "잿빛 협로", "암벽 보루", "탐험 시작방"
+            "관문", "중앙 홀", "기둥 뜰", "이중 통로", "상층 회랑", "보물고", "방어 진지",
+            "전실", "전투장", "버섯 동굴", "침수 묘실", "모래 분지", "사암 능선", "밀림 갈림길",
+            "수관 다리", "밀림 폐허", "안쪽 신전", "채석로", "사격 진지", "진입실"
         };
     }
 
@@ -86,8 +86,7 @@ namespace FPSGame
         public int bossKind;
         public DungeonShape shape;
         public DungeonRegion region;
-        public float CellSpacing => Spacing(region);
-        static float Spacing(DungeonRegion region) => region == DungeonRegion.Desert ? 82 : CellSize;
+        public float CellSpacing => CellSize;
         public static DungeonRegion RegionAtDepth(int depth) => depth switch
         {
             <= 3 => DungeonRegion.Ruins,
@@ -97,10 +96,10 @@ namespace FPSGame
         };
         public string RegionName => region switch
         {
-            DungeonRegion.Desert => "붉은 모래 유적",
-            DungeonRegion.Jungle => "녹음의 신전",
-            DungeonRegion.Ash => "잿빛 협곡",
-            _ => "흑철 유적"
+            DungeonRegion.Desert => "마른 강",
+            DungeonRegion.Jungle => "밀림 사원",
+            DungeonRegion.Ash => "현무암 채석장",
+            _ => DungeonNames.Ruins
         };
         public int ExitIndex => nodes.Length - 1;
         public int ArrivalIndex => nodes.Length - 3;
@@ -186,12 +185,19 @@ namespace FPSGame
             Room(0, 0, RoomTemplate.Entry);
             if (region == DungeonRegion.Desert)
             {
-                shape = DungeonShape.Deep;
-                Room(0, 1, RoomTemplate.DesertBasin);
-                Room(0, 2, RoomTemplate.Treasury);
-                Room(0, 3, RoomTemplate.DesertRidge);
-                Room(0, 4, RoomTemplate.Antechamber);
-                for (int i = 1; i < cells.Count; i++) Link(i - 1, i);
+                shape = DungeonShape.Compact;
+                bool detourBeforeBasin = random.Next(2) == 0;
+                Room(0, 1, RoomTemplate.PillarCourt);
+                Room(bend, 1, RoomTemplate.FlankCourt);
+                Room(bend, 2, RoomTemplate.DesertBasin);
+                Room(bend, 3, RoomTemplate.WideHall);
+                int detourX = detourBeforeBasin ? -bend : bend * 2;
+                int detourZ = detourBeforeBasin ? 1 : 3;
+                Room(detourX, detourZ, RoomTemplate.DesertRidge);
+                Room(detourX + (detourBeforeBasin ? -bend : bend), detourZ, RoomTemplate.Treasury);
+                Room(bend, 4, RoomTemplate.Antechamber);
+                Link(0, 1); Link(1, 2); Link(2, 3); Link(3, 4); Link(4, 7);
+                Link(detourBeforeBasin ? 1 : 4, 5); Link(5, 6);
             }
             else if (region == DungeonRegion.Jungle)
             {
@@ -235,7 +241,7 @@ namespace FPSGame
             int count = nodes.Length;
             var ante = nodes[count - 1];
             ante.exit = false;
-            float spacing = Spacing(region);
+            const float spacing = CellSize;
             Vector2 anteCenter = (Vector2)ante.cell * spacing;
             float edge = nodes.Max(n => Vector2.Dot((Vector2)n.cell * spacing, forward) + (forward.x != 0 ? n.Size.x : n.Size.y) / 2);
             bool foundry = bossKind == (int)BossKind.Colossus || bossKind == (int)BossKind.Tyrannosaur;

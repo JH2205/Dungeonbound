@@ -43,6 +43,11 @@
 
 The original project's gameplay code, audio and settings were carried over from the user's FirstPersonShooter_v1.1. These are not reclassified as CC0 by this document.
 
+## Interface graphics
+
+- Kenney, [UI Pack - Adventure](https://kenney.nl/assets/ui-pack-adventure), CC0 1.0 Universal. The creator's [OpenGameArt release](https://opengameart.org/content/ui-pack-adventure) supplied the metal frame, blueprint grid, jewel, star and close mark. The original license is in `SourceAssets/Kenney-Adventure-UI-License.txt`.
+- The four weapon portraits are rendered from the Quaternius Toon Shooter models listed above. The imported UI pieces and the rendered PNGs are in `Assets/Resources/Interface`.
+
 ## v1.4 boss adaptation
 
 The three boss prefabs reuse the above CC0 skeletons, weapons and animation controllers with adjusted scale and colliders. The arena reuses the CC0 dungeon walls, pillars, floors and torches. Camera choreography, danger circles, pooled projectiles and impact flashes are created by game code; no additional external art pack or movie was acquired.
@@ -71,6 +76,13 @@ The three models are by Kenney and released under [CC0 1.0 Universal](https://cr
 | `RegionSandstone.glb` | `rock_large.glb` |
 
 Dungeonbound scales and places these models at runtime, recolors the foliage and gives the desert and ash rock different tints.
+
+## Regional enemies
+
+- Creator and license: Kay Lousberg, [KayKit Character Pack: Adventurers 1.0](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0), CC0 1.0 Universal.
+- Source revision: [672074b](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/tree/672074b73ba276876a19e8816ecdc5241817ab47/addons/kaykit_character_pack_adventures/Characters/gltf).
+- Files: Barbarian.glb, Mage.glb and Knight.glb in `Assets/Resources/RegionalEnemies`. The original notice is in `SourceAssets/KayKit-Adventurers-License.txt`.
+- The GLBs keep the character textures, apparel, aiming and four directional movement clips. Unused weapon meshes and animation data were removed. The existing hooded rogue is reused without its prop weapons and is tinted at runtime.
 
 ## Ashen Wyvern
 

@@ -6,12 +6,15 @@ namespace FPSGame
     public class BossAttackPool : MonoBehaviour
     {
         struct Shot { public GameObject model; public Vector3 velocity; public float life, damage; public int attack; }
-        enum ZoneShape { Circle, Ring, Strip, Sector }
+        enum ZoneShape { Circle, Ring, Strip, Sector, Mine, SweepingWall }
         struct Zone
         {
             public LineRenderer line;
             public Vector3 center, axis;
             public float radius, halfWidth, remaining, duration, damage, halfAngle, innerRadius;
+            public float windup;
+            public bool overhead;
+            public Color tint;
             public ZoneShape shape;
             public int attack;
         }
@@ -36,7 +39,13 @@ namespace FPSGame
         public void Initialize(BossEncounter owner)
         {
             encounter = owner; damageMultiplier = ExpeditionBalance.BossDamage(owner.Game.Depth);
-            zones = new Zone[owner.kind == BossKind.Tyrannosaur ? 6 : 3];
+            zones = new Zone[owner.kind switch
+            {
+                BossKind.Mimic => 8,
+                BossKind.Bombardier or BossKind.Tyrannosaur => 6,
+                BossKind.Colossus or BossKind.Wyvern => 4,
+                _ => 3
+            }];
             material = new Material(Shader.Find("Sprites/Default")); material.color = new Color(1, .15f, .04f);
             warningMaterial = new Material(material.shader);
             impactMaterial = new Material(Shader.Find("Sprites/Default")); impactMaterial.color = new Color(1,.58f,.08f,.8f);
@@ -106,20 +115,44 @@ namespace FPSGame
             AddZone(point, axis.normalized, radius, 0, delay, damage, attack, ZoneShape.Sector, halfAngle, innerRadius);
         }
 
+        internal void CoinTrap(Vector3 point, float radius, float triggerRadius, float lifetime, float damage, int attack)
+        {
+            AddZone(point, Vector3.zero, radius, 0, lifetime, damage, attack, ZoneShape.Mine, innerRadius: triggerRadius);
+        }
+
+        internal void SweepingWall(Vector3 from, Vector3 to, float halfWidth, float windup, float travelTime, float damage,
+            int attack, bool overhead, Color tint)
+        {
+            Vector3 offset = to - from;
+            AddZone(from, offset.normalized, offset.magnitude, halfWidth, windup + travelTime, damage, attack,
+                ZoneShape.SweepingWall, windup: windup, overhead: overhead, tint: tint);
+        }
+
+        internal void CancelZones(int attack)
+        {
+            for (int i = 0; i < zones.Length; i++)
+            {
+                if (zones[i].attack != attack || zones[i].remaining <= 0) continue;
+                zones[i].remaining = 0;
+                zones[i].line.enabled = false;
+            }
+        }
+
         void AddZone(Vector3 point, Vector3 axis, float radius, float halfWidth, float delay, float damage, int attack,
-            ZoneShape shape, float halfAngle = 0, float innerRadius = 0)
+            ZoneShape shape, float halfAngle = 0, float innerRadius = 0, float windup = 0, bool overhead = false, Color tint = default)
         {
             for (int i = 0; i < zones.Length; i++) if (zones[i].remaining <= 0)
             {
                 var line = zones[i].line;
                 zones[i] = new Zone { line = line, center = point, axis = axis, radius = radius, halfWidth = halfWidth,
-                    remaining = delay, duration = delay, damage = damage, attack = attack, shape = shape, halfAngle = halfAngle, innerRadius = innerRadius };
-                line.positionCount = shape == ZoneShape.Strip ? 4 : 64;
+                    remaining = delay, duration = delay, damage = damage, attack = attack, shape = shape, halfAngle = halfAngle,
+                    innerRadius = innerRadius, windup = windup, overhead = overhead, tint = tint };
+                line.positionCount = shape is ZoneShape.Strip or ZoneShape.Mine or ZoneShape.SweepingWall ? 4 : 64;
                 DrawZone(ref zones[i], 0);
                 line.enabled = true;
                 if (shape == ZoneShape.Ring)
                     encounter.Game.Sound.PlayAt(DungeonSound.BossWave, point, .78f, 90, .92f, 65);
-                else if (damage > 0)
+                else if (damage > 0 && shape != ZoneShape.Mine)
                     encounter.Game.Sound.PlayAt(DungeonSound.BossFuse, point, .57f, 57, shape == ZoneShape.Strip ? .88f : 1, 68);
                 return;
             }
@@ -193,6 +226,16 @@ namespace FPSGame
                 DrawZone(ref zone, progress);
                 Vector3 player = encounter.Game.player.transform.position;
                 Vector3 offset = Vector3.ProjectOnPlane(player - zone.center, Vector3.up);
+                if (zone.shape == ZoneShape.Mine && zone.remaining > 0 && Mathf.Abs(offset.x) + Mathf.Abs(offset.z) <= zone.innerRadius
+                    && player.y - zone.center.y < .7f)
+                {
+                    zone.shape = ZoneShape.Circle;
+                    zone.remaining = zone.duration = .64f;
+                    zone.line.positionCount = 64;
+                    DrawZone(ref zone, 0);
+                    encounter.Game.Sound.PlayAt(DungeonSound.BossFuse, zone.center, .76f, 55, 1.24f, 68);
+                }
+                if (zone.shape == ZoneShape.SweepingWall) HitSweepingWall(ref zone, offset, player.y - zone.center.y);
                 bool ring = zone.shape == ZoneShape.Ring;
                 // Compare the interval traversed this tick so a fast wave can't skip the player.
                 if (ring && player.y - encounter.transform.position.y < .65f)
@@ -203,7 +246,8 @@ namespace FPSGame
                 }
                 if (zone.remaining <= 0)
                 {
-                    if (!ring && zone.damage > 0) ResolveZone(ref zone, player, offset);
+                    if (zone.damage > 0 && zone.shape is (ZoneShape.Circle or ZoneShape.Strip or ZoneShape.Sector))
+                        ResolveZone(ref zone, player, offset);
                     zone.line.enabled = false;
                 }
                 else ActiveZones++;
@@ -213,6 +257,33 @@ namespace FPSGame
         static void DrawZone(ref Zone zone, float progress)
         {
             Vector3 center = zone.center + Vector3.up * .095f;
+            if (zone.shape == ZoneShape.SweepingWall)
+            {
+                float distance = SweepingWallDistance(ref zone, zone.remaining);
+                center += zone.axis * distance;
+                Vector3 side = Vector3.Cross(Vector3.up, zone.axis) * zone.halfWidth;
+                Vector3 bottom = Vector3.up * (zone.overhead ? 1.25f : .04f);
+                Vector3 top = Vector3.up * (zone.overhead ? 2.9f : .66f);
+                zone.line.SetPosition(0, center + bottom - side);
+                zone.line.SetPosition(1, center + bottom + side);
+                zone.line.SetPosition(2, center + top + side);
+                zone.line.SetPosition(3, center + top - side);
+                zone.line.widthMultiplier = zone.duration - zone.remaining < zone.windup ? .16f : .35f;
+                zone.line.startColor = zone.line.endColor = zone.tint;
+                return;
+            }
+            if (zone.shape == ZoneShape.Mine)
+            {
+                Vector3 spread = Vector3.right * zone.innerRadius;
+                Vector3 depth = Vector3.forward * zone.innerRadius;
+                zone.line.SetPosition(0, center + spread);
+                zone.line.SetPosition(1, center + depth);
+                zone.line.SetPosition(2, center - spread);
+                zone.line.SetPosition(3, center - depth);
+                zone.line.startColor = zone.line.endColor = new Color(1, .83f, .26f, .92f);
+                zone.line.widthMultiplier = .24f;
+                return;
+            }
             if (zone.shape == ZoneShape.Strip)
             {
                 Vector3 length = zone.axis * zone.radius;
@@ -244,6 +315,25 @@ namespace FPSGame
             }
             zone.line.widthMultiplier = zone.shape == ZoneShape.Ring ? .31f : Mathf.Lerp(.15f, .30f, progress);
             zone.line.startColor = zone.line.endColor = Color.Lerp(new Color(1, .79f, .16f), new Color(1, .18f, .08f), progress);
+        }
+
+        static float SweepingWallDistance(ref Zone zone, float remaining)
+        {
+            return zone.radius * Mathf.Clamp01(1 - remaining / (zone.duration - zone.windup));
+        }
+
+        void HitSweepingWall(ref Zone zone, Vector3 offset, float feetHeight)
+        {
+            if (zone.duration - zone.remaining < zone.windup) return;
+            float along = Vector3.Dot(offset, zone.axis);
+            float across = Vector3.Dot(offset, Vector3.Cross(Vector3.up, zone.axis));
+            if (along < SweepingWallDistance(ref zone, zone.remaining + Time.fixedDeltaTime) - .5f
+                || along > SweepingWallDistance(ref zone, zone.remaining) + .5f || Mathf.Abs(across) > zone.halfWidth) return;
+
+            var player = encounter.Game.player;
+            bool hitsHeight = zone.overhead ? feetHeight < 2.9f && (!player.IsCrouching || feetHeight > .45f) : feetHeight < .68f;
+            if (hitsHeight && !BlastBlocked(zone.center + zone.axis * along + Vector3.Cross(Vector3.up, zone.axis) * across))
+                Hurt(zone.damage, zone.attack);
         }
 
         void ResolveZone(ref Zone zone, Vector3 player, Vector3 offset)

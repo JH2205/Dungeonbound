@@ -749,7 +749,7 @@ GameObject:
   - component: {fileID: 106555013}
   - component: {fileID: 106555012}
   m_Layer: 0
-  m_Name: "\uBB34\uAE30 \uC0C1\uC810"
+  m_Name: "\uBB34\uAE30\uACE0"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -794,7 +794,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uBB34\uAE30 \uC0C1\uC810"
+  m_text: "\uBB34\uAE30\uACE0"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -930,7 +930,7 @@ GameObject:
   - component: {fileID: 109276037}
   - component: {fileID: 109276036}
   m_Layer: 0
-  m_Name: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 280 / 520 / 780\uACE8\uB4DC"
+  m_Name: "\uAC00\uACA9 280 / 520 / 780\uACE8\uB4DC"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -975,7 +975,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC601\uAD6C \uBB34\uAE30 \uD574\uAE08 \xB7 280 / 520 / 780\uACE8\uB4DC"
+  m_text: "\uAC00\uACA9 280 / 520 / 780\uACE8\uB4DC"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -1858,7 +1858,7 @@ GameObject:
   - component: {fileID: 220112672}
   - component: {fileID: 220112673}
   m_Layer: 0
-  m_Name: "\uC720\uC801 \uC785\uAD6C"
+  m_Name: "\uC9C4\uC785\uBB38"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -1893,7 +1893,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FPSGame.RogueInteractable
   kind: 2
-  prompt: "\uD751\uCCA0 \uC720\uC801\uC5D0 \uC785\uC7A5"
+  prompt: "\uAE4A\uC774 \uC120\uD0DD"
   boss: {fileID: 0}
   focusOffset: {x: 0, y: 1.8, z: 0}
 --- !u!1 &226575900
@@ -1986,7 +1986,7 @@ MonoBehaviour:
   spreadAngle: 0
   magazineSize: 30
   currentClip: 0
-  maxReserveAmmo: 150
+  maxReserveAmmo: 120
   currentReserve: 0
   reloadTime: 1.5
   muzzlePoint: {fileID: 338345635}
@@ -2263,7 +2263,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &248764673
 Transform:
   m_ObjectHideFlags: 0
@@ -4234,7 +4234,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &412768447
 Transform:
   m_ObjectHideFlags: 0
@@ -8731,7 +8731,7 @@ GameObject:
   - component: {fileID: 917059862}
   - component: {fileID: 917059861}
   m_Layer: 0
-  m_Name: "\uC720\uC801 \uC785\uAD6C"
+  m_Name: "\uC9C4\uC785\uBB38"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -8776,7 +8776,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC720\uC801 \uC785\uAD6C"
+  m_text: "\uC9C4\uC785\uBB38"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -14177,7 +14177,7 @@ GameObject:
   - component: {fileID: 1472316142}
   - component: {fileID: 1472316143}
   m_Layer: 0
-  m_Name: "\uBB34\uAE30 \uC0C1\uC810"
+  m_Name: "\uBB34\uAE30\uACE0"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -14211,7 +14211,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FPSGame.RogueInteractable
   kind: 0
-  prompt: "\uBB34\uAE30 \uC0C1\uC810 \uC774\uC6A9"
+  prompt: "\uBB34\uAE30 \uAD6C\uB9E4 \uBC0F \uAC1C\uC870"
   boss: {fileID: 0}
   focusOffset: {x: 0, y: 1.4, z: 0}
 --- !u!1 &1478198230
@@ -14226,7 +14226,7 @@ GameObject:
   - component: {fileID: 1478198233}
   - component: {fileID: 1478198232}
   m_Layer: 0
-  m_Name: "\uCCB4\uB825 \xB7 \uACF5\uACA9\uB825 \xB7 \uC608\uBE44 \uD0C4\uC57D \uAC15\uD654"
+  m_Name: "\uCCB4\uB825 \xB7 \uACF5\uACA9\uB825 \xB7 \uD0C4\uC57D \uAC15\uD654"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -14271,7 +14271,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uCCB4\uB825 \xB7 \uACF5\uACA9\uB825 \xB7 \uC608\uBE44 \uD0C4\uC57D \uAC15\uD654"
+  m_text: "\uCCB4\uB825 \xB7 \uACF5\uACA9\uB825 \xB7 \uD0C4\uC57D \uAC15\uD654"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -16702,7 +16702,7 @@ GameObject:
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
-  m_IsActive: 1
+  m_IsActive: 0
 --- !u!4 &1652885176
 Transform:
   m_ObjectHideFlags: 0
@@ -17267,7 +17267,7 @@ GameObject:
   - component: {fileID: 1758001796}
   - component: {fileID: 1758001795}
   m_Layer: 0
-  m_Name: "\uC720\uBB3C \uC791\uC5C5\uB300"
+  m_Name: "\uC815\uBE44\uC18C"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -17312,7 +17312,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC720\uBB3C \uC791\uC5C5\uB300"
+  m_text: "\uC815\uBE44\uC18C"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}
@@ -18152,7 +18152,7 @@ GameObject:
   - component: {fileID: 1834513515}
   - component: {fileID: 1834513516}
   m_Layer: 0
-  m_Name: "\uC720\uBB3C \uC791\uC5C5\uB300"
+  m_Name: "\uC815\uBE44\uC18C"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -18186,7 +18186,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::FPSGame.RogueInteractable
   kind: 1
-  prompt: "\uC720\uBB3C \uC791\uC5C5\uB300 \uC774\uC6A9"
+  prompt: "\uC601\uAD6C \uAC15\uD654"
   boss: {fileID: 0}
   focusOffset: {x: 0, y: 1.4, z: 0}
 --- !u!1 &1853064651
@@ -19585,7 +19585,7 @@ GameObject:
   - component: {fileID: 2094947357}
   - component: {fileID: 2094947356}
   m_Layer: 0
-  m_Name: "\uC794\uBD88 \uAC70\uC810"
+  m_Name: "\uACBD\uACC4 \uCD08\uC18C"
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -19630,7 +19630,7 @@ MonoBehaviour:
   m_OnCullStateChanged:
     m_PersistentCalls:
       m_Calls: []
-  m_text: "\uC794\uBD88 \uAC70\uC810"
+  m_text: "\uACBD\uACC4 \uCD08\uC18C"
   m_isRightToLeft: 0
   m_fontAsset: {fileID: 11400000, guid: ba8d24b60445fd048853358431bdc844, type: 2}
   m_sharedMaterial: {fileID: -4435180416098726117, guid: ba8d24b60445fd048853358431bdc844, type: 2}

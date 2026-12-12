@@ -16,6 +16,7 @@ namespace FPSGame
         public GameObject supplyPickupPrefab;
         [Range(0, 1)] public float dropChance = .35f;
         public EnemyRole role;
+        public DungeonRegion Region { get; private set; }
         public float CurrentHealth => currentHealth;
         const float ShieldTurnSpeed = 48;
         const float ShieldRetargetInterval = .85f;
@@ -72,12 +73,14 @@ namespace FPSGame
             homeYaw = transform.eulerAngles.y;
         }
         public void ConfigureDungeon(float health) { maxHealth = currentHealth = health; }
-        public void ConfigureTactics(EnemyRole value, Vector3 center, Vector2 size, Transform[] points)
+        public void ConfigureTactics(EnemyRole value, Vector3 center, Vector2 size, Transform[] points,
+            DungeonRegion region = DungeonRegion.Ruins)
         {
-            role = value; roomCenter = center; roomSize = size; Anchor = transform.position; TacticalPoints = points;
+            role = value; Region = region; roomCenter = center; roomSize = size; Anchor = transform.position; TacticalPoints = points;
             agent.speed = MoveSpeed;
             agent.acceleration = 14; agent.updateRotation = false; agent.stoppingDistance = .35f;
-            sightRange = role == EnemyRole.Sniper ? 60 : 34;
+            sightRange = region == DungeonRegion.Desert ? (role == EnemyRole.Sniper ? 72 : 42)
+                : role == EnemyRole.Sniper ? 60 : region == DungeonRegion.Jungle ? 30 : 34;
             enemyWeapon.isPlayerWeapon = false; enemyWeapon.useProjectiles = true;
             enemyWeapon.fireRate = role == EnemyRole.Sniper ? 4.5f : role == EnemyRole.Shield ? .9f
                 : role == EnemyRole.Skirmisher ? .4f : role == EnemyRole.Flanker ? .65f : .5f;
@@ -85,19 +88,25 @@ namespace FPSGame
             enemyWeapon.projectileSpeed = role == EnemyRole.Sniper ? 45 : 24;
             enemyWeapon.pelletsCount = role == EnemyRole.Flanker ? 2 : 1;
             enemyWeapon.spreadAngle = role == EnemyRole.Flanker ? 4 : role == EnemyRole.Sniper ? 0 : 1;
+            if (IsAshGunner) enemyWeapon.damage = 8;
             strafeSign = UnityEngine.Random.value < .5f ? -1 : 1;
         }
 
+        bool IsAshGunner => Region == DungeonRegion.Ash && role == EnemyRole.Rifleman;
+        public int BurstSize => role == EnemyRole.Flanker || role == EnemyRole.Shield ? 1 : IsAshGunner ? 3 : 2;
+        float StrafeDistance => Region switch { DungeonRegion.Desert => 7, DungeonRegion.Jungle => 3.2f, _ => 4.5f };
+        float SniperChargeDuration => Region == DungeonRegion.Desert ? 1.25f : 1.1f;
+
         float MoveSpeed => role switch
         {
-            EnemyRole.Skirmisher => 4.6f,
-            EnemyRole.Flanker => 4.1f,
+            EnemyRole.Skirmisher => Region == DungeonRegion.Desert ? 5 : 4.6f,
+            EnemyRole.Flanker => Region == DungeonRegion.Jungle ? 4.7f : 4.1f,
             EnemyRole.Sniper => 2.4f,
             EnemyRole.Shield => 2,
-            _ => 3
+            _ => IsAshGunner ? 2.6f : 3
         };
 
-        public void BuildShield(DungeonPalette palette)
+        public void BuildShield(DungeonPalette palette, Material plateMaterial = null)
         {
             var plate = GameObject.CreatePrimitive(PrimitiveType.Cube);
             plate.name = "Iron Shield";
@@ -107,7 +116,7 @@ namespace FPSGame
             // 걷는 동안 고개가 앞으로 내려와도 방패 윗부분과 겹치지 않게 가슴 아래에 둔다.
             shieldPlate.localPosition = new Vector3(0, .74f, .67f);
             shieldPlate.localScale = new Vector3(1.07f, .98f, .15f);
-            plate.GetComponent<Renderer>().sharedMaterial = palette.iron;
+            plate.GetComponent<Renderer>().sharedMaterial = plateMaterial != null ? plateMaterial : palette.iron;
             foreach (float y in new[] { -.37f, .37f })
             {
                 var band = GameObject.CreatePrimitive(PrimitiveType.Cube);
@@ -153,7 +162,7 @@ namespace FPSGame
             {
                 if (agent != null) agent.enabled = true;
                 foreach (var animator in simulationAnimators) animator.enabled = true;
-                if (simulationVisual != null) simulationVisual.enabled = true;
+                if (simulationVisual != null) simulationVisual.SetSimulationActive(true);
                 if (enemyWeapon != null) enemyWeapon.enabled = true;
                 enabled = true;
             }
@@ -161,7 +170,7 @@ namespace FPSGame
             {
                 Stop();
                 if (agent != null && agent.enabled) { if (agent.isOnNavMesh) agent.ResetPath(); agent.enabled = false; }
-                if (simulationVisual != null) simulationVisual.enabled = false;
+                if (simulationVisual != null) simulationVisual.SetSimulationActive(false);
                 foreach (var animator in simulationAnimators) animator.enabled = false;
                 if (enemyWeapon != null) enemyWeapon.enabled = false;
                 enabled = false;
@@ -291,7 +300,8 @@ namespace FPSGame
                 return;
             }
             if (Time.time < nextMoveAt) return;
-            nextMoveAt = Time.time + (role == EnemyRole.Skirmisher ? .75f : 1.1f);
+            nextMoveAt = Time.time + (role == EnemyRole.Skirmisher ? .75f
+                : role == EnemyRole.Flanker && Region == DungeonRegion.Jungle ? .8f : 1.1f);
             Vector3 away = transform.position - TacticalTarget; away.y = 0; away.Normalize();
             Vector3 side = Vector3.Cross(Vector3.up, away) * strafeSign;
             if (HasShield)
@@ -302,19 +312,22 @@ namespace FPSGame
             }
             else if (role == EnemyRole.Skirmisher)
             {
-                CurrentAction = "측면 이동 사격";
+                CurrentAction = Region == DungeonRegion.Desert ? "외곽 기동 사격" : "측면 이동 사격";
+                if (Region == DungeonRegion.Desert && !visible && MoveTo(BestPosition(false, 20))) return;
                 if (UnityEngine.Random.value < .4f) strafeSign *= -1;
-                Vector3 spacing = distance < 8 ? away * 3 : distance > 18 ? -away * 4 : Vector3.zero;
-                if (!MoveTo(transform.position + side * 4.5f + spacing))
+                float close = Region == DungeonRegion.Desert ? 11 : 8;
+                float far = Region == DungeonRegion.Desert ? 24 : 18;
+                Vector3 spacing = distance < close ? away * 3 : distance > far ? -away * 4 : Vector3.zero;
+                if (!MoveTo(transform.position + side * StrafeDistance + spacing))
                 {
                     strafeSign = -strafeSign;
-                    MoveTo(transform.position - side * 4.5f + spacing);
+                    MoveTo(transform.position - side * StrafeDistance + spacing);
                 }
             }
             else if (role == EnemyRole.Flanker)
             {
                 CurrentAction = "측면 우회";
-                bool narrow = encounter != null && encounter.template == RoomTemplate.PillarCourt;
+                bool narrow = Region == DungeonRegion.Jungle || encounter?.template == RoomTemplate.PillarCourt;
                 float preferredRange = narrow ? 8 : 11;
                 MoveTo(!visible || distance > preferredRange ? BestPosition(false, preferredRange)
                     : transform.position + side * (narrow ? 2.7f : 3.5f) - away * 1.5f);
@@ -322,9 +335,9 @@ namespace FPSGame
             }
             else
             {
-                CurrentAction = "엄폐 지점 방어";
+                CurrentAction = IsAshGunner ? "보루 엄호 사격" : "엄폐 지점 방어";
                 if (!visible) MoveTo(BestPosition(false));
-                else if (distance < 7) MoveTo(transform.position + away * 3 + side * 2);
+                else if (!IsAshGunner && distance < 7) MoveTo(transform.position + away * 3 + side * 2);
                 else Stop();
             }
         }
@@ -356,25 +369,27 @@ namespace FPSGame
         void BurstAttack()
         {
             if (Time.time < nextBurstAt || Time.time < nextShotAt) return;
-            int count = remainingBurst == 0 ? (role == EnemyRole.Flanker || HasShield ? 1 : 2) : remainingBurst;
+            int count = remainingBurst == 0 ? BurstSize : remainingBurst;
             if (encounter != null && !encounter.TryBeginAttack(this, (count - 1) * enemyWeapon.fireRate + .2f)) return;
             if (remainingBurst == 0) remainingBurst = count;
             if (!enemyWeapon.Fire()) return;
             ShotsFired++;
             remainingBurst--; nextShotAt = Time.time + enemyWeapon.fireRate;
-            if (remainingBurst == 0) nextBurstAt = Time.time + (HasShield ? 4.1f : role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
+            if (remainingBurst == 0)
+                nextBurstAt = Time.time + (IsAshGunner ? 4.25f : HasShield ? 4.1f
+                    : role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
         }
         void SniperAttack(Transform muzzle)
         {
             if (Time.time < nextBurstAt) { HideLaser(); return; }
             if (chargeStarted < 0)
             {
-                if (encounter != null && !encounter.TryBeginAttack(this, 1.3f)) return;
+                if (encounter != null && !encounter.TryBeginAttack(this, SniperChargeDuration + .2f)) return;
                 chargeStarted = Time.time;
                 DungeonAudio.Current?.PlayAt(DungeonSound.SnipeWarning, muzzle.position, .66f, 70, 1, 62);
             }
             ShowLaser(muzzle);
-            if (Time.time - chargeStarted < 1.1f) return;
+            if (Time.time - chargeStarted < SniperChargeDuration) return;
             if (enemyWeapon.Fire()) { ShotsFired++; nextBurstAt = Time.time + 4.5f + Random.Range(0, .7f); chargeStarted = -1; HideLaser(); }
         }
         bool HasSight(Vector3 origin)
@@ -404,7 +419,7 @@ namespace FPSGame
                 laser.sharedMaterial = laserMaterial;
             }
             laser.enabled = true;
-            Color color = Color.Lerp(new Color(1, .55f, .15f, .5f), new Color(1, .08f, .04f, .9f), (Time.time - chargeStarted) / 1.1f);
+            Color color = Color.Lerp(new Color(1, .55f, .15f, .5f), new Color(1, .08f, .04f, .9f), (Time.time - chargeStarted) / SniperChargeDuration);
             laser.startColor = laser.endColor = color;
             laser.SetPosition(0, muzzle.position); laser.SetPosition(1, PlayerAimPoint);
         }

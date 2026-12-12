@@ -38,7 +38,7 @@ public partial class AdvancedDungeonTestRunner
             if (depth == 4)
             {
                 var hud = GameObject.Find("Roguelite HUD");
-                Check(hud.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(label => label.text.StartsWith("탐험 시작방")),
+                Check(hud.GetComponentsInChildren<TMPro.TextMeshProUGUI>().Any(label => label.text.StartsWith("진입실")),
                     "The first visible gameplay HUD shows the start-room exit instruction");
                 Capture("expedition-start-room");
             }

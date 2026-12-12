@@ -54,6 +54,7 @@ namespace FPSGame
         private float muzzleFlashEndsAt;
         private Vector3 originalWeaponPosition;
         private bool isReloading = false;
+        private bool pickupRefillPending;
         private Coroutine reloadRoutine;
         private bool poseCached;
         readonly RaycastHit[] shotHits = new RaycastHit[24];
@@ -96,6 +97,7 @@ namespace FPSGame
 
         void OnDisable()
         {
+            ApplyPickupRefill();
             isReloading = false;
             if (muzzleFlashLight != null) muzzleFlashLight.enabled = false;
             if (reloadRoutine != null) StopCoroutine(reloadRoutine);
@@ -361,11 +363,12 @@ namespace FPSGame
                 weaponHolder.localRotation = Quaternion.identity;
             }
 
-            int needed = magazineSize - currentClip;
-            int toReload = Mathf.Min(needed, currentReserve);
-
-            currentClip += toReload;
-            currentReserve -= toReload;
+            if (!ApplyPickupRefill())
+            {
+                int toReload = Mathf.Min(magazineSize - currentClip, currentReserve);
+                currentClip += toReload;
+                currentReserve -= toReload;
+            }
 
             isReloading = false;
             reloadRoutine = null;
@@ -382,6 +385,7 @@ namespace FPSGame
             CachePose();
             StopAllCoroutines();
             isReloading = false;
+            pickupRefillPending = false;
             reloadRoutine = null;
             nextTimeToFire = 0;
             nextDryClick = 0;
@@ -400,18 +404,31 @@ namespace FPSGame
             currentReserve = Mathf.Min(currentReserve + amount, maxReserveAmmo);
         }
 
+        public void LoadExtraAmmo(int loaded, int spare)
+        {
+            currentClip = Mathf.Min(currentClip + loaded, magazineSize);
+            AddReserveAmmo(spare);
+        }
+
+        internal void SetRestPosition(Vector3 localPosition)
+        {
+            if (weaponHolder == null) return;
+            weaponHolder.localPosition = originalWeaponPosition = localPosition;
+            poseCached = true;
+        }
+
         public void RefillMagazine()
         {
+            if (isReloading) pickupRefillPending = true;
+            else currentClip = magazineSize;
+        }
+
+        bool ApplyPickupRefill()
+        {
+            if (!pickupRefillPending) return false;
+            pickupRefillPending = false;
             currentClip = magazineSize;
-            if (reloadRoutine == null) return;
-            StopCoroutine(reloadRoutine);
-            reloadRoutine = null;
-            isReloading = false;
-            if (weaponHolder != null)
-            {
-                weaponHolder.localPosition = originalWeaponPosition;
-                weaponHolder.localRotation = Quaternion.identity;
-            }
+            return true;
         }
 
         public bool IsReloading()

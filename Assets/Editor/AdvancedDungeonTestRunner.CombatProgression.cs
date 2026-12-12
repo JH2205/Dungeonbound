@@ -93,6 +93,63 @@ public partial class AdvancedDungeonTestRunner
         if (agent.isOnNavMesh) agent.isStopped = true;
     }
 
+    IEnumerator TestAmmoAndStartingPistol()
+    {
+        var manager = Game.weapons;
+        var pistol = manager.weapons[0];
+        Check(manager.GetCurrentWeapon() == pistol && pistol.gameObject.activeInHierarchy
+            && manager.weapons.Skip(1).All(weapon => !weapon.gameObject.activeInHierarchy)
+            && manager.weaponNameText.text == "권총",
+            "The hub opens with only the pistol equipped and identified on the HUD");
+        var pistolModel = pistol.transform.Find("AssetGun");
+        Vector3 axis = pistol.transform.InverseTransformDirection(pistol.muzzlePoint.forward);
+        Vector3 barrelTip = RogueWeaponAssets.TipAlong(pistolModel.gameObject, pistol.transform, axis);
+        Check(Vector3.Distance(pistol.transform.TransformPoint(barrelTip), pistol.muzzlePoint.position) < .005f,
+            "The pistol muzzle stays at the end of the visible barrel");
+        Check(Vector3.Angle(manager.playerCamera.transform.forward, pistol.muzzlePoint.forward) < 2,
+            "The held pistol aims along the camera instead of turning to the side");
+        Capture("weapon-start-pistol");
+
+        int[] spareMagazines = { 4, 5, 3, 3 };
+        Check(manager.weapons.Select(weapon => weapon.maxReserveAmmo)
+            .SequenceEqual(manager.weapons.Select((weapon, index) => weapon.magazineSize * spareMagazines[index])),
+            "Each weapon starts with its expected number of full spare magazines");
+        Game.AddGold(3000);
+        Game.ui.ShowUpgrades();
+        Game.ui.ActionButtons[2].onClick.Invoke();
+        Game.CloseOverlay();
+        Check(ProgressionSave.Load().ammoLevel == 1, "The ammo upgrade purchased through the shop persists");
+        Check(pistol.magazineSize == 32 && pistol.maxReserveAmmo == 128
+            && pistol.currentClip == 32 && pistol.currentReserve == 128
+            && manager.ammoText.text == "32 / 128",
+            "The shop upgrade immediately loads a 32-round magazine and four full spare magazines");
+        Capture("weapon-upgraded-pistol");
+
+        pistol.currentClip -= 2;
+        manager.ReloadActiveWeapon();
+        Check(pistol.IsReloading(), "The upgraded pistol reloads");
+        float deadline = Time.realtimeSinceStartup + 4;
+        while (pistol.IsReloading() && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(pistol.currentClip == 32 && pistol.currentReserve == 126 && manager.ammoText.text == "32 / 126",
+            "Reloading the upgraded pistol transfers only the rounds needed from the reserve");
+
+        Check(Game.BuyWeapon(2), "The machine gun can be equipped after the upgrade");
+        var automatic = manager.weapons[2];
+        int standardMagazine = automatic.magazineSize, standardReserve = automatic.maxReserveAmmo;
+        int extendedMagazine = Mathf.RoundToInt(standardMagazine * 1.30f);
+        Check(Game.EquipModification(2, WeaponModification.LargeMagazine)
+            && automatic.currentClip == extendedMagazine
+            && automatic.currentReserve == extendedMagazine * 3,
+            "The expanded magazine keeps three full spare magazines");
+        Check(Game.EquipModification(2, WeaponModification.Standard)
+            && automatic.currentClip == standardMagazine && automatic.currentReserve == standardReserve,
+            "Removing the expanded magazine restores both capacities");
+        manager.EquipImmediately(0);
+        Game.ReturnToHub();
+        Check(pistol.currentClip == 32 && pistol.currentReserve == 128,
+            "Returning to the hub refills both upgraded pistol capacities");
+    }
+
     IEnumerator TestCombatProgression()
     {
         Game.ReturnToHub();
@@ -116,8 +173,8 @@ public partial class AdvancedDungeonTestRunner
         var tab = Resources.FindObjectsOfTypeAll<Button>().Single(button => button.gameObject.name == "Weapon Modification Tab"
             && button.gameObject.activeInHierarchy);
         tab.onClick.Invoke();
-        Check(Game.ui.OpenPanel == "modList", "The weapon shop opens its modification list");
-        Game.ui.ActionButtons[1].onClick.Invoke();
+        Check(Game.ui.OpenPanel == "modWeapon", "The weapon shop opens the unified workbench");
+        GameObject.Find("Workbench Weapon 2").GetComponent<Button>().onClick.Invoke();
         int capacity = Game.weapons.weapons[2].magazineSize;
         int gold = Game.Progress.gold;
         Game.ui.ActionButtons[0].onClick.Invoke();

@@ -16,7 +16,7 @@ namespace FPSGame
             trigger.size = new Vector3(1.22f, .84f, 1.04f);
 
             var supply = crate.AddComponent<PickupItem>();
-            supply.type = PickupItem.PickupType.Supply;
+            supply.type = PickupItem.PickupType.BossSupply;
             supply.lifetime = 0;
             supply.rotationSpeed = 0;
             supply.bobbingAmount = 0;
@@ -97,7 +97,7 @@ namespace FPSGame
                     new Vector3(.9f, 2.35f, .85f), rotation.eulerAngles.y, parent);
                 Torch(column.transform.position + rotation * new Vector3(0, 1.6f, -.46f), rotation * Vector3.back, column.transform);
             }
-            Sign("보스 전실", position + rotation * new Vector3(0, 3.55f, .12f), pedestal);
+            Sign("봉인 장치", position + rotation * new Vector3(0, 3.55f, .12f), pedestal);
             pedestal.GetChild(pedestal.childCount - 1).rotation = rotation;
         }
 

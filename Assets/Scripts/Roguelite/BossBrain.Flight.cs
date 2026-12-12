@@ -98,7 +98,9 @@ namespace FPSGame
             int secondPhaseAttacks = 0;
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
-                if (PhaseTwo)
+                bool enteringPhase = PhaseTwo && !phaseTwoAnnounced;
+                if (!enteringPhase && SignatureDue) yield return FightSignature();
+                else if (PhaseTwo)
                 {
                     if (!phaseTwoAnnounced)
                     {
@@ -114,7 +116,7 @@ namespace FPSGame
                 }
                 else
                 {
-                    int pattern = AttacksCompleted % 4;
+                    int pattern = RegularAttackIndex % 4;
                     if (pattern == 0) yield return SkyVolley();
                     else if (pattern == 1) yield return DivingSweep();
                     else if (pattern == 2) yield return FlameTrail(false);
@@ -134,7 +136,7 @@ namespace FPSGame
                     flightSide = -flightSide;
                     Vector3 local = ArenaPlayerPoint();
                     yield return FlyTo(Encounter.Local(new Vector3(14 * flightSide, FlightHeight + .46f,
-                        Mathf.Clamp(local.z + 9, -20, 21))), .82f, 14 * flightSide);
+                        Mathf.Clamp(local.z + 9, -20, 21))), .82f * recoveryScale, 14 * flightSide);
                 }
             }
         }
@@ -318,14 +320,14 @@ namespace FPSGame
             var rest = flightAnimation[HoverClip];
             rest.normalizedTime = .26f;
             flightAnimation.Sample();
-            yield return new WaitForSeconds(2.2f);
+            yield return new WaitForSeconds(Mathf.Max(1.55f, 2.2f * recoveryScale));
             CounterOpen = false;
             rimLight.color = Encounter.AccentColor;
             rimLight.intensity = PhaseTwo ? 5 : 3;
             ActionName = "이륙 중";
             flightSide = -flightSide;
             float z = Mathf.Clamp(ArenaPlayerPoint().z + 7, -22, 22);
-            yield return FlyTo(Encounter.Local(new Vector3(8 * flightSide, FlightHeight, z)), .71f, 12 * flightSide);
+            yield return FlyTo(Encounter.Local(new Vector3(8 * flightSide, FlightHeight, z)), .71f * recoveryScale, 12 * flightSide);
         }
 
         IEnumerator WyvernBreath()

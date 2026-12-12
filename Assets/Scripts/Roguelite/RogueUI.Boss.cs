@@ -12,15 +12,17 @@ namespace FPSGame
         RectTransform twinMeters;
         TextMeshProUGUI bossTitle, cinemaName;
         GameObject[] regularHUD;
-        bool wasIntro;
+        bool regularHudVisible = true;
         void BuildBossHUD(RectTransform root)
         {
             var list = new System.Collections.Generic.List<GameObject>();
             foreach (Transform child in root) if (child != panel.parent) list.Add(child.gameObject);
             regularHUD = list.ToArray();
-            bossHUD = Box(root, new Vector2(0, -25), new Vector2(590, 59), new Vector2(.5f, 1), new Color(.02f,.025f,.04f,.7f));
+            bossHUD = Plate(root, new Vector2(0, -25), new Vector2(590, 59), new Vector2(.5f, 1), new Color(.045f, .052f, .071f, .87f),
+                new Color(.70f, .54f, .41f, .72f));
             bossHUD.name = "Boss HUD";
             bossTitle = Label(bossHUD, "", new Vector2(0, -4), new Vector2(580, 28), 22, new Vector2(.5f, 1), TextAlignmentOptions.Center);
+            bossTitle.fontStyle = FontStyles.Bold;
             bossHP = BossMeter(bossHUD, 0, 540, new Color(.8f, .15f, .15f));
             twinMeters = Box(bossHUD, Vector2.zero, new Vector2(590, 59), new Vector2(.5f, 1), Color.clear);
             crimsonHP = BossMeter(twinMeters, -136, 262, BossBrain.Crimson);
@@ -54,11 +56,20 @@ namespace FPSGame
             return meter;
         }
 
+        void SetRegularHudVisible(bool visible)
+        {
+            if (regularHUD == null || regularHudVisible == visible) return;
+            regularHudVisible = visible;
+            foreach (var item in regularHUD) if (item != null) item.SetActive(visible);
+            UpdatePrompt(prompt.text);
+            RefreshNotice();
+        }
+
         void UpdateBossHUD()
         {
             var encounter = Game.generator != null ? Game.generator.Boss : null;
             bool intro = Game.CinematicActive && encounter != null;
-            if (intro != wasIntro) { foreach (var item in regularHUD) if (item != null) item.SetActive(!intro); wasIntro = intro; }
+            SetRegularHudVisible(!intro && OpenPanel.Length == 0);
             cinemaRoot.gameObject.SetActive(intro);
             if (intro)
             {
@@ -70,7 +81,7 @@ namespace FPSGame
                 cinemaSkipFill.offsetMax = Vector2.zero;
             }
             bool fighting = encounter != null && encounter.State == BossEncounterState.Fighting && Game.IsPlaying;
-            bossHUD.gameObject.SetActive(fighting);
+            bossHUD.gameObject.SetActive(fighting && OpenPanel.Length == 0);
             if (fighting && encounter.Health != null)
             {
                 bool twins = encounter.SecondaryActor != null;

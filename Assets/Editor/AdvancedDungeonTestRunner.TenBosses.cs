@@ -233,6 +233,81 @@ public partial class AdvancedDungeonTestRunner
         .Where(line => line.enabled && line.positionCount == 64)
         .Select(line => (line.GetPosition(0) + line.GetPosition(32)) * .5f).ToArray();
 
+    IEnumerator TestTwinArenaMovement()
+    {
+        Game.DepthOverride = 6;
+        yield return PrepareBossArena(101);
+        var arena = Game.generator.Boss;
+        Check(arena.kind == BossKind.Twins && !arena.GetComponentsInChildren<Transform>(true).Any(t => t.name == "Twin Emblem"),
+            "The twins' arena has no permanent red or white floor stripe");
+        arena.BeginIntro();
+        arena.CompleteIntro();
+        yield return null;
+
+        var red = arena.Actor;
+        var white = arena.SecondaryActor;
+        var surface = Game.generator.BossSurface;
+        Vector3 redStart = arena.Local(new Vector3(10, .05f, -4));
+        Vector3 whiteStart = arena.Local(new Vector3(26, .05f, 22));
+        Vector3 playerStart = arena.Local(new Vector3(10, .06f, -14));
+        Check(red.agent != null && white.agent != null && red.agent.isOnNavMesh && white.agent.isOnNavMesh
+            && red.agent.agentTypeID == surface.agentTypeID
+            && white.agent.agentTypeID == surface.agentTypeID && red.agent.Warp(redStart) && white.agent.Warp(whiteStart),
+            "Both twins attach to the boss-room NavMesh after their entrance");
+        Move(playerStart, arena.facing.eulerAngles.y);
+        Game.player.maxHealth = Game.player.currentHealth = 2000;
+
+        var obstacles = arena.GetComponentsInChildren<BoxCollider>();
+        var crate = obstacles.First(c => Vector3.Distance(c.transform.position, arena.Local(new Vector3(10, 0, -8))) < .1f);
+        var pillar = obstacles.First(c => c.name == "Pillar" && Vector3.Distance(c.transform.position, arena.Local(new Vector3(26, 4, 18))) < .1f);
+        Check(crate.Raycast(new Ray(redStart + Vector3.up * .65f, playerStart - redStart), out _, 10)
+            && pillar.Raycast(new Ray(whiteStart + Vector3.up * .65f, playerStart - whiteStart), out _, 39),
+            "The crate and pillar block the two direct approaches used by the regression test");
+
+        float redClearance = float.PositiveInfinity, whiteClearance = float.PositiveInfinity;
+        bool warning = false;
+        float deadline = Time.time + 10;
+        while ((red.AttacksCompleted < 1 || white.ShotsFired < 1) && Time.time < deadline)
+        {
+            Vector3 redBody = red.transform.position + Vector3.up * .65f;
+            Vector3 whiteBody = white.transform.position + Vector3.up * .65f;
+            redClearance = Mathf.Min(redClearance, Vector3.Distance(redBody, crate.ClosestPoint(redBody)));
+            whiteClearance = Mathf.Min(whiteClearance, Vector3.Distance(whiteBody, pillar.ClosestPoint(whiteBody)));
+            warning |= arena.Pool.ActiveZones > 0;
+            yield return null;
+        }
+        Check(red.AttacksCompleted > 0 && white.ShotsFired > 0 && warning,
+            "The twins can complete their opening attacks and still telegraph danger after navigating cover");
+        Check(Vector3.Distance(redStart, red.transform.position) > 3.5f && redClearance >= red.agent.radius - .08f
+            && Vector3.Distance(whiteStart, white.transform.position) > 6 && whiteClearance >= white.agent.radius - .08f,
+            $"Both twins get past their cover with room for their bodies (minimum clearance {redClearance:F2} m and {whiteClearance:F2} m)");
+
+        white.health.TakeDamage(100000);
+        yield return null;
+        Check(arena.State == BossEncounterState.Fighting && !white.agent.enabled && red.agent.isOnNavMesh,
+            "A fallen twin stops occupying the remaining twin's path");
+
+        deadline = Time.time + 7;
+        while (red.AttacksCompleted < 2 && Time.time < deadline) yield return null;
+        Check(red.AttacksCompleted == 2, "The red twin completes a crossbow attack after its partner falls");
+        Vector3 dashStart = arena.Local(new Vector3(0, .05f, -7));
+        Vector3 dashTarget = arena.Local(new Vector3(0, .06f, -14));
+        Check(red.agent.Warp(dashStart), "The red twin can start its next attack in an open lane");
+        Move(dashTarget, arena.facing.eulerAngles.y);
+        deadline = Time.time + 5;
+        while (red.AttacksCompleted < 3 && Time.time < deadline) yield return null;
+        Check(red.AttacksCompleted >= 3 && Vector3.Distance(red.transform.position, dashTarget) < 3,
+            "The red twin still moves forward during its blade dash");
+
+        red.health.TakeDamage(100000);
+        deadline = Time.time + 7;
+        while (!Game.CanChooseExit && Time.time < deadline) yield return null;
+        Check(Game.CanChooseExit && arena.Pool.ActiveZones == 0 && !red.agent.enabled
+            && !arena.GetComponentsInChildren<LineRenderer>(true).Any(line => line.enabled && line.gameObject.activeInHierarchy)
+            && !arena.GetComponentsInChildren<Transform>(true).Any(t => t.name == "Twin Emblem"),
+            "Victory opens the portal and leaves no floor warning or decorative stripe behind");
+    }
+
     IEnumerator TestTenBossExpedition()
     {
         var orderedBosses = new[]

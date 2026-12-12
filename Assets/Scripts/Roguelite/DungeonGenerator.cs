@@ -22,11 +22,14 @@ namespace FPSGame
         public bool NavigationVerified { get; private set; }
         public GameObject PrefabFor(EnemyRole role) => role == EnemyRole.Sniper ? palette.sniper : role == EnemyRole.Skirmisher ? palette.skirmisher : role == EnemyRole.Flanker ? palette.flanker : palette.rifleman;
         int expeditionDepth;
+        RuinsVisibility ruinsVisibility;
 
         public void Generate(int seed, int depth = 1, BossKind? testBoss = null)
         {
             Clear();
             Layout = DungeonLayout.Create(seed, depth, testBoss);
+            if (Region == DungeonRegion.Ruins) ruinsVisibility = new RuinsVisibility(Layout.nodes.Length);
+            PreloadRegionalEnemies();
             expeditionDepth = depth;
             NavigationVerified = false;
             World = new GameObject("Generated Dungeon " + seed);
@@ -54,10 +57,14 @@ namespace FPSGame
             ValidateNavigation();
             NavigationVerified = true;
             Boss.Seal();
+            if (!Boss.HasOpenArena && RogueliteGame.Instance?.player?.playerCamera is Transform view)
+                ruinsVisibility?.Start(view.GetComponent<Camera>());
         }
 
         public void Clear()
         {
+            ruinsVisibility?.Dispose();
+            ruinsVisibility = null;
             if (Boss != null) Boss.Cleanup();
             if (BossSurface != null) { BossSurface.RemoveData(); if (BossSurface.navMeshData != null) Destroy(BossSurface.navMeshData); }
             if (Surface != null)
@@ -124,15 +131,20 @@ namespace FPSGame
 
         DungeonRoom BuildRoom(DungeonNode node)
         {
-            if (node.template == RoomTemplate.BossArena) return BuildBossRoom(node);
+            if (node.template == RoomTemplate.BossArena)
+            {
+                var arena = BuildBossRoom(node);
+                ruinsVisibility?.Room(node.index, arena.transform, node.Size, 14);
+                return arena;
+            }
             Vector3 center = Center(node); Vector2 size = node.Size;
             var root = new GameObject(node.index + " " + node.Title); root.transform.SetParent(node.template == RoomTemplate.Antechamber ? BossGeometry.transform : World.transform); root.transform.position = center;
             var room = root.AddComponent<DungeonRoom>();
             room.roomIndex = node.index; room.combatNumber = node.index + 1; room.rewardRoom = node.template == RoomTemplate.Treasury;
             room.displayName = node.Title; room.template = node.template; room.roomSize = size; room.connections = node.neighbors;
             room.EliteReward = room.rewardRoom && expeditionDepth >= 6 && (Layout.seed & 1) == 0;
-            if (room.EliteReward) room.displayName = "정예 보물실";
-            else if (room.rewardRoom && expeditionDepth >= 3) room.displayName = "보급 보상실";
+            if (room.EliteReward) room.displayName = "경비 보물고";
+            else if (room.rewardRoom && expeditionDepth >= 3) room.displayName = "보급 창고";
             var trigger = root.AddComponent<BoxCollider>(); trigger.isTrigger = true; trigger.center = Vector3.up * 3; trigger.size = new Vector3(size.x - 5, 7, size.y - 5);
             Floor(center, size.x, size.y, root.transform);
             float height = node.template switch
@@ -142,13 +154,14 @@ namespace FPSGame
                 RoomTemplate.Gallery => 8,
                 RoomTemplate.Antechamber => 7,
                 RoomTemplate.Arrival => 6.4f,
-                RoomTemplate.DesertBasin or RoomTemplate.DesertRidge => 2.8f,
+                RoomTemplate.DesertBasin => 2.8f,
                 RoomTemplate.JungleBridge or RoomTemplate.JungleFork => 7.2f,
                 RoomTemplate.AshPass => 8.2f,
                 _ => 5.8f
             };
             if (Region == DungeonRegion.Ruins || node.template is RoomTemplate.Antechamber or RoomTemplate.Arrival)
                 Cube("Ceiling", center + Vector3.up * (height + .15f), new Vector3(size.x + 1, .3f, size.y + 1), palette.stone, root.transform).layer = 2;
+            ruinsVisibility?.Room(node.index, root.transform, size, height);
             var fill = new GameObject("Room Fill Light").AddComponent<Light>();
             fill.transform.SetParent(root.transform); fill.transform.position = center + Vector3.up * (height - 1);
             fill.type = LightType.Point; fill.range = Mathf.Max(size.x, size.y); fill.intensity = 2;
@@ -157,8 +170,10 @@ namespace FPSGame
             var entrances = new List<Transform>();
             foreach (var direction in new[] { Vector3.forward, Vector3.back, Vector3.right, Vector3.left })
             {
-                bool port = node.neighbors.Any(i => Vector3.Dot((Center(Layout.nodes[i]) - center).normalized, direction) > .9f);
-                Boundary(center, size, height, direction, port, root.transform, gates);
+                var neighbor = node.neighbors.Select(i => Layout.nodes[i])
+                    .FirstOrDefault(next => Vector3.Dot((Center(next) - center).normalized, direction) > .9f);
+                bool port = neighbor != null;
+                Boundary(center, size, height, direction, port, neighbor?.template == RoomTemplate.BossArena, root.transform, gates);
                 if (port)
                 {
                     float half = Mathf.Abs(direction.x) > .5f ? size.x / 2 : size.y / 2;
@@ -186,11 +201,10 @@ namespace FPSGame
             else if (node.template >= RoomTemplate.DesertBasin)
                 BuildRegionEncounter(node, room);
             else BuildEncounter(node, room);
-            if (node.template == RoomTemplate.Gallery && expeditionDepth >= 6)
-                room.displayName = "상하 협공 회랑";
             if (node.template != RoomTemplate.Arrival)
             {
                 DressRegionRoom(room, fill);
+                DressRegionalLandmarks(room);
                 Sign(room.displayName, center + new Vector3(0, height - .8f, size.y / 2 - .5f), root.transform);
             }
             return room;
@@ -320,7 +334,8 @@ namespace FPSGame
             }
         }
 
-        void Boundary(Vector3 c, Vector2 size, float height, Vector3 direction, bool port, Transform parent, List<GameObject> gates)
+        void Boundary(Vector3 c, Vector2 size, float height, Vector3 direction, bool port, bool bossDoor,
+            Transform parent, List<GameObject> gates)
         {
             bool horizontal = Mathf.Abs(direction.z) > .5f;
             Vector3 tangent = horizontal ? Vector3.right : Vector3.forward;
@@ -328,7 +343,7 @@ namespace FPSGame
             float width = horizontal ? size.x : size.y;
             Vector3 wallCenter = c + direction * half;
             var template = parent.GetComponent<DungeonRoom>().template;
-            if (template is RoomTemplate.DesertBasin or RoomTemplate.DesertRidge or RoomTemplate.AshPass)
+            if (template is RoomTemplate.DesertBasin or RoomTemplate.AshPass)
             {
                 RockBoundary(wallCenter, width, height, horizontal, port, parent, template == RoomTemplate.AshPass);
                 if (port) gates.Add(Gate(wallCenter, horizontal, parent, 6, template == RoomTemplate.AshPass ? 4.5f : 2.8f));
@@ -336,8 +351,7 @@ namespace FPSGame
             }
             if (port)
             {
-                bool wide = template == RoomTemplate.Antechamber;
-                float doorWidth = wide ? 8 : 6, doorHeight = wide ? 6 : 4.5f;
+                float doorWidth = bossDoor ? 8 : 6, doorHeight = bossDoor ? 6 : 4.5f;
                 float length = width / 2 - doorWidth / 2;
                 foreach (int sign in new[] { -1, 1 }) WallSegment(wallCenter + tangent * sign * (doorWidth / 2 + length / 2), length, height, horizontal, parent);
                 Cube("Door Lintel", wallCenter + Vector3.up * (doorHeight + (height - doorHeight) / 2), horizontal ? new Vector3(doorWidth, height - doorHeight, .8f) : new Vector3(.8f, height - doorHeight, doorWidth), palette.stone, parent);
@@ -367,8 +381,14 @@ namespace FPSGame
             float corridorWidth = bossLink ? 8 : 6, corridorHeight = bossLink ? 6 : 4.5f;
             var root = new GameObject("Corridor " + a.index + " - " + b.index); root.transform.SetParent(bossLink ? BossGeometry.transform : World.transform);
             Floor(center, horizontal ? length : corridorWidth, horizontal ? corridorWidth : length, root.transform);
-            if (Region == DungeonRegion.Ruins || bossLink || a.template == RoomTemplate.Arrival || b.template == RoomTemplate.Arrival)
-                Cube("Corridor Ceiling", center + Vector3.up * (corridorHeight + .15f), horizontal ? new Vector3(length, .3f, corridorWidth + .8f) : new Vector3(corridorWidth + .8f, .3f, length), palette.stone, root.transform).layer = 2;
+            if (Region == DungeonRegion.Ruins || bossLink || a.template is RoomTemplate.Arrival or RoomTemplate.Antechamber
+                || b.template is RoomTemplate.Arrival or RoomTemplate.Antechamber)
+            {
+                float roofLength = length + .36f;
+                Cube("Corridor Ceiling", center + Vector3.up * (corridorHeight + .15f),
+                    horizontal ? new Vector3(roofLength, .3f, corridorWidth + .8f) : new Vector3(corridorWidth + .8f, .3f, roofLength),
+                    palette.stone, root.transform).layer = 2;
+            }
             Vector3 side = Vector3.Cross(Vector3.up, direction);
             for (int sign = -1; sign <= 1; sign += 2)
             {
@@ -377,6 +397,7 @@ namespace FPSGame
                 Torch(center + side * sign * corridorWidth / 2 + Vector3.up * 2.5f, -side * sign, root.transform);
             }
             if (bossLink) DressBossApproach(from, to, direction, root.transform);
+            ruinsVisibility?.Corridor(a.index, b.index, root.transform, from, to, direction, corridorWidth, corridorHeight);
         }
 
         GameObject Gate(Vector3 p, bool horizontal, Transform parent, float width = 6, float height = 4.5f)
@@ -432,9 +453,9 @@ namespace FPSGame
             root.AddComponent<ReturnPortalVisual>().Configure(renderer, light);
             var item = root.AddComponent<RogueInteractable>();
             item.kind = InteractionKind.Return;
-            item.prompt = expeditionDepth == DungeonLayout.MaxDepth ? "탐험 정산 후 거점 귀환" : "다음 깊이 또는 거점 귀환 선택";
+            item.prompt = expeditionDepth == DungeonLayout.MaxDepth ? "정산 후 귀환" : "하강 또는 귀환";
             item.focusOffset = Vector3.up * 1.7f;
-            Sign("이동 포탈", frame.TransformPoint(new Vector3(0, 4.95f, -.28f)), frame);
+            Sign(DungeonNames.Passage, frame.TransformPoint(new Vector3(0, 4.95f, -.28f)), frame);
             frame.GetChild(frame.childCount - 1).rotation = frame.rotation;
             root.SetActive(false);
             return root;

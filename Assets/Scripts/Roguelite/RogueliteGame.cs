@@ -56,7 +56,7 @@ namespace FPSGame
         public float ReloadDurationMultiplier => IsPlaying && ActiveRelic == ExpeditionReward.FastReload ? .70f : 1;
         public ExpeditionResult? LastExpeditionResult { get; private set; }
         float dodgeRoundUntil, depthStartedAt;
-        int goldBeforeDepth;
+        int goldBeforeDepth, expeditionMagazineBonus;
         internal AudioClip ArrivalCue => Sound.Clip(DungeonSound.EnemyArrival);
         internal AudioClip VictoryCue => Sound.Clip(DungeonSound.PortalOpened);
         internal AudioClip BossFallCue => Sound.Clip(DungeonSound.BossFall);
@@ -66,9 +66,10 @@ namespace FPSGame
             && returnPortal != null && returnPortal.GetComponent<ReturnPortalVisual>().IsReady;
         public string LastResult { get; private set; } = "장비를 준비하고 유적으로 출발하세요.";
         public static readonly string[] WeaponNames = { "권총", "산탄총", "기관총", "저격총" };
+        internal const int AmmoRoundsPerLevel = 2;
         public static readonly int[] WeaponPrices = { 0, 280, 520, 780 };
         float[] baseDamage;
-        int[] baseAmmo;
+        int[] reserveMagazines;
         float nextEnemyRegionCheck;
         Camera arrivalCamera;
         bool arrivalViewRendered;
@@ -105,7 +106,7 @@ namespace FPSGame
             // 각 무기의 초기화가 끝난 뒤 강화 수치를 적용
             yield return null;
             baseDamage = weapons.weapons.Select(w => w.damage).ToArray();
-            baseAmmo = weapons.weapons.Select(w => w.maxReserveAmmo).ToArray();
+            reserveMagazines = weapons.weapons.Select(w => w.maxReserveAmmo / Mathf.Max(1, w.magazineSize)).ToArray();
             baseMagazines = weapons.weapons.Select(w => w.magazineSize).ToArray();
             generator.BuildHubMasonry(hubGeometry);
             ReturnToHub();
@@ -313,7 +314,7 @@ namespace FPSGame
                 LastExpeditionResult = new ExpeditionResult(Depth, RunGold - goldBeforeDepth,
                     Mathf.Max(0, Time.time - depthStartedAt), generator.Boss.BossName);
                 string next = depthCleared && Depth < DungeonLayout.MaxDepth
-                    ? " · 깊이 " + UnlockedDepth + " 해금" : " · 이동 포탈에서 정산할 수 있습니다.";
+                    ? " · 깊이 " + UnlockedDepth + " 해금" : " · 이동문에서 정산할 수 있습니다.";
                 ui.Notify("보스 격파 · +" + (RunGold - before) + "골드" + next);
                 return;
             }
@@ -333,6 +334,10 @@ namespace FPSGame
             {
                 case ExpeditionReward.Gold: AddGold(ExpeditionBalance.ChestGold(Depth)); break;
                 case ExpeditionReward.Supply: ApplyStats(true); break;
+                case ExpeditionReward.Magazine:
+                    expeditionMagazineBonus += AmmoRoundsPerLevel;
+                    ApplyStats(false, loadNewCapacity: true);
+                    break;
                 default:
                     ActiveRelic = reward;
                     TemporaryDamage = reward == ExpeditionReward.Damage ? 1.25f : 1;
@@ -398,7 +403,7 @@ namespace FPSGame
                 ui.ShowSettlementError();
                 return;
             }
-            LastResult = (Depth == DungeonLayout.MaxDepth ? "흑철 유적을 완주해 " : "거점으로 귀환해 ")
+            LastResult = (Depth == DungeonLayout.MaxDepth ? "탐험을 완주해 " : "초소로 귀환해 ")
                 + RunGold + "골드를 정산했습니다.";
             EnterHub();
         }
@@ -420,6 +425,7 @@ namespace FPSGame
             TreasureChoices = System.Array.Empty<ExpeditionReward>();
             TemporaryDamage = 1;
             ActiveRelic = ExpeditionReward.None;
+            expeditionMagazineBonus = 0;
             dodgeRoundUntil = dodgeChokeUntil = 0;
             CloseOverlay();
             ClearExpedition();
@@ -429,7 +435,7 @@ namespace FPSGame
             ui.Notify(LastResult);
         }
 
-        void ApplyStats(bool refill)
+        void ApplyStats(bool refill, bool loadNewCapacity = false)
         {
             if (baseDamage == null) return;
             player.maxHealth = 100 + Progress.healthLevel * 20;
@@ -437,9 +443,8 @@ namespace FPSGame
             for (int i = 0; i < weapons.weapons.Length; i++)
             {
                 var weapon = weapons.weapons[i];
-                ApplyMagazine(i);
+                ApplyAmmoCapacity(i, loadNewCapacity);
                 weapon.damage = baseDamage[i] * (1 + Progress.damageLevel * .1f) * TemporaryDamage;
-                weapon.maxReserveAmmo = Mathf.RoundToInt(baseAmmo[i] * (1 + Progress.ammoLevel * .2f));
                 if (refill) weapon.ResetAmmo();
             }
             GameManager.Instance.UpdateHealthUI(player.currentHealth, player.maxHealth);
@@ -508,7 +513,12 @@ namespace FPSGame
                 DungeonRegion.Ash => new Color(.41f, .32f, .33f),
                 _ => new Color(.38f, .43f, .52f)
             };
-            if (mainLight != null) mainLight.intensity = hub ? 1.3f : region == DungeonRegion.Desert ? 1.38f : .90f;
+            if (mainLight != null)
+            {
+                // 지붕이 막힌 유적은 횃불과 방 조명만 쓰고 바깥 달빛의 그림자 패스를 생략한다.
+                mainLight.enabled = hub || region != DungeonRegion.Ruins || generator.Boss?.HasOpenArena == true;
+                mainLight.intensity = hub ? 1.3f : region == DungeonRegion.Desert ? 1.38f : .90f;
+            }
         }
     }
 }

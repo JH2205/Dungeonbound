@@ -10,7 +10,9 @@ namespace FPSGame
         Mortars, Grenades, Shockwave, LaneBarrage, TwinShockwave, SkyVolley, DivingSweep, EmberRain, FoundrySlam, FoundrySweep, FoundryWave,
         FlameTrail, CrossFlames, FoundryFlares, FoundryPincer,
         RexFlameBreath, WyvernFireBreath, PlayerPounce, BreakerFissures, FlankSuppressors, MarchingBarrage, FoundryFissures,
-        MimicTreasureBurst, AnglerBackwash, TwinScissorCut, TwinBoltTrap, GhostEncirclement
+        MimicTreasureBurst, AnglerBackwash, TwinScissorCut, TwinBoltTrap, GhostEncirclement,
+        MimicCoinTraps, ShieldPress, RicochetShot, AlternatingBarrage, AnglerSuction, TwinRelay,
+        GhostSoulBind, WyvernWingGust, FoundryOverload, RexFireHunt
     }
 
     public partial class BossBrain
@@ -29,7 +31,7 @@ namespace FPSGame
                     : Encounter.kind == BossKind.Marksman ? BossPattern.Crossfire : BossPattern.Mortars;
 
             var choices = Encounter.kind == BossKind.Enforcer ? enforcer : Encounter.kind == BossKind.Marksman ? marksman : bombardier;
-            if (AttacksCompleted == 2 && CurrentPattern != choices[4]) return choices[4];
+            if (RegularAttackIndex == 2 && CurrentPattern != choices[4]) return choices[4];
             bool clearShot = HasShot();
             float distance = DistanceToPlayer;
             float bestScore = float.NegativeInfinity;

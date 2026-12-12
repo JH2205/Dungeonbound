@@ -9,6 +9,51 @@ using Object = UnityEngine.Object;
 
 public partial class AdvancedDungeonTestRunner
 {
+    IEnumerator TestExpeditionMagazine()
+    {
+        var weapons = Game.weapons;
+        var pistol = weapons.weapons[0];
+        var automatic = weapons.weapons[2];
+        while (Game.UpgradeLevel(2) < 5) Check(Game.BuyUpgrade(2), "The shop advances the permanent ammo upgrade");
+        Check(weapons.ammoText.text == "40 / 160", "The fully upgraded pistol keeps four full spare magazines");
+        int seed = Enumerable.Range(101, 100).First(value => ExpeditionRewards.Choose(value, false).Contains(ExpeditionReward.Magazine));
+        yield return OpenTreasure(seed);
+        automatic.currentClip = 3;
+        automatic.currentReserve = 11;
+        int choice = Array.IndexOf(Game.TreasureChoices, ExpeditionReward.Magazine);
+        Game.ui.ActionButtons[choice].onClick.Invoke();
+        Check(pistol.magazineSize == 42 && pistol.maxReserveAmmo == 168 && weapons.ammoText.text == "42 / 168"
+            && automatic.currentClip == 5 && automatic.currentReserve == 17
+            && !Game.ClaimTreasure(choice),
+            "The dungeon chest raises the pistol from 40 / 160 to 42 / 168 and loads each new ammo slot once");
+        Capture("weapon-expedition-magazine");
+
+        automatic.currentClip = 0;
+        var crate = Game.generator.Supply(Game.player.transform.position + Vector3.up * .55f, Game.generator.World.transform);
+        float deadline = Time.realtimeSinceStartup + 2;
+        while (crate != null && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(crate == null && pistol.currentClip == pistol.magazineSize && automatic.currentClip == automatic.magazineSize,
+            "A supply crate fills the upgraded magazines of equipped and stowed weapons");
+
+        yield return ReachBossArena();
+        var boss = Game.generator.Boss;
+        boss.BeginIntro();
+        boss.CompleteIntro();
+        boss.Health.TakeDamage(100000);
+        deadline = Time.realtimeSinceStartup + 5;
+        while (!Game.CanChooseExit && Time.realtimeSinceStartup < deadline) yield return null;
+        pistol.currentClip = 4;
+        pistol.currentReserve = 10;
+        Game.ContinueExpedition();
+        yield return WaitGenerated();
+        Check(Game.Depth == 2 && pistol.magazineSize == 42 && pistol.maxReserveAmmo == 168
+            && pistol.currentClip == 4 && pistol.currentReserve == 10,
+            "The dungeon magazine and its remaining ammo carry into the next depth");
+        Game.ReturnToHub();
+        Check(pistol.currentClip == 40 && pistol.currentReserve == 160 && ProgressionSave.Load().ammoLevel == 5,
+            "Returning to the hub keeps the purchased ammo upgrade and removes the dungeon bonus");
+    }
+
     IEnumerator TestExpeditionRewards()
     {
         Game.AddGold(RogueliteGame.WeaponPrices[3]);
@@ -111,7 +156,7 @@ public partial class AdvancedDungeonTestRunner
         yield return new WaitForSecondsRealtime(.2f);
         if (dodge)
         {
-            Keys(Key.LeftAlt);
+            Keys(Key.C);
             yield return new WaitForSecondsRealtime(.06f);
             Keys();
             Check(Game.player.IsDodging && !Game.DodgeRoundReady, "The enhanced shot waits until the dodge motion ends");

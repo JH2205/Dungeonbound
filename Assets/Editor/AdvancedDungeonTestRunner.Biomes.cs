@@ -3,9 +3,88 @@ using System.Linq;
 using FPSGame;
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.InputSystem;
 
 public partial class AdvancedDungeonTestRunner
 {
+    IEnumerator TestRegionalEncounters()
+    {
+        var cases = new[]
+        {
+            (2, DungeonRegion.Ruins, RoomTemplate.WideHall, "CryptUrnSquare", "Skeleton_", "Skeleton_"),
+            (4, DungeonRegion.Desert, RoomTemplate.DesertBasin, "Canvas Camp Awning", "Barbarian - Desert", "Rogue_Hooded - Desert"),
+            (7, DungeonRegion.Jungle, RoomTemplate.JungleBridge, "Overgrown Shrine Pillar", "Rogue_Hooded - Jungle", "Mage - Jungle"),
+            (9, DungeonRegion.Ash, RoomTemplate.AshBastion, "Canyon Brazier", "Knight - Ash", "Rogue_Hooded - Ash")
+        };
+        foreach (var (depth, region, template, landmark, firstRig, secondRig) in cases)
+        {
+            Game.DepthOverride = depth;
+            Game.SeedOverride = 101;
+            Game.BeginExpedition();
+            yield return WaitGenerated();
+            Check(Game.IsPlaying && Game.generator.NavigationVerified, $"{region} generates navigable combat rooms");
+            var room = Game.rooms.First(candidate => candidate.template == template);
+            Check(room.GetComponentsInChildren<Transform>().Any(item => item.name == landmark),
+                $"{region} has its own environmental landmark");
+            Check(room.Residents.Length == 0, $"{region} waits to create enemies until the player enters");
+            var graph = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
+            foreach (int step in DungeonLayout.Route(graph, 0, room.roomIndex))
+            {
+                yield return Enter(step);
+                if (step != room.roomIndex) yield return ClearTestRoom(Game.rooms[step]);
+            }
+
+            bool HasRig(EnemyAI enemy, string prefix) => enemy.GetComponentsInChildren<Transform>()
+                .Any(part => part.name.StartsWith(prefix, System.StringComparison.Ordinal));
+            var first = room.Residents.FirstOrDefault(enemy => HasRig(enemy, firstRig));
+            Check(first != null && room.Residents.Any(enemy => HasRig(enemy, secondRig))
+                && room.Residents.All(enemy => enemy.Region == region),
+                $"{region} instantiates the expected enemy rigs and combat profile");
+            if (region != DungeonRegion.Ruins)
+            {
+                Check(first.GetComponentInChildren<Animation>()?.isPlaying == true,
+                    $"{region} plays the imported aiming and movement rig");
+                var mesh = new Mesh();
+                float foot = float.PositiveInfinity;
+                foreach (var skin in first.GetComponentsInChildren<SkinnedMeshRenderer>())
+                {
+                    skin.BakeMesh(mesh);
+                    foreach (var vertex in mesh.vertices)
+                        foot = Mathf.Min(foot, skin.transform.TransformPoint(vertex).y);
+                }
+                Object.Destroy(mesh);
+                Check(Physics.Raycast(first.Anchor + Vector3.up * .45f, Vector3.down, out var ground, .95f, 1, QueryTriggerInteraction.Ignore)
+                    && Mathf.Abs(foot - ground.point.y) < .14f,
+                    $"{region} places the imported rig's feet on the ground");
+            }
+            if (region == DungeonRegion.Desert)
+                Check(room.Residents.Where(enemy => enemy.role == EnemyRole.Skirmisher).All(enemy => enemy.sightRange == 42),
+                    "Desert skirmishers see across the wider basin");
+            if (region == DungeonRegion.Jungle)
+                Check(room.Residents.Any(enemy => enemy.role == EnemyRole.Sniper && enemy.Anchor.y > 3)
+                    && room.Residents.Any(enemy => enemy.role == EnemyRole.Flanker && enemy.Anchor.y < 1),
+                    "The canopy combines an elevated lookout and a ground ambush");
+            if (region == DungeonRegion.Ash)
+                Check(room.Residents.Any(enemy => enemy.role == EnemyRole.Rifleman && enemy.BurstSize == 3)
+                    && room.Residents.Any(enemy => enemy.role == EnemyRole.Shield && enemy.transform.Find("Iron Shield") != null),
+                    "The ash battery pairs a three-shot gunner with a shield guard");
+
+            Vector3 inward = Vector3.ProjectOnPlane(room.transform.position - first.transform.position, Vector3.up).normalized;
+            Vector3 cameraPoint = first.transform.position + inward * 4.5f + Vector3.Cross(Vector3.up, inward) * 1.5f;
+            if (NavMesh.SamplePosition(cameraPoint, out var floor, 2, NavMesh.AllAreas))
+            {
+                var facing = Quaternion.LookRotation(Vector3.ProjectOnPlane(first.transform.position - floor.position, Vector3.up));
+                Move(floor.position + Vector3.up * .06f, facing.eulerAngles.y);
+                yield return new WaitForSeconds(.55f);
+                yield return null;
+                var camera = Game.player.playerCamera;
+                camera.rotation = Quaternion.LookRotation(first.transform.position + Vector3.up * 1.1f - camera.position);
+                Capture("roster-" + region.ToString().ToLowerInvariant(), 1280, 720);
+            }
+            Game.ReturnToHub();
+        }
+    }
+
     IEnumerator TestDungeonBiomes()
     {
         var hubBatch = Game.hubGeometry.GetComponentsInChildren<MeshRenderer>()
@@ -68,8 +147,9 @@ public partial class AdvancedDungeonTestRunner
                 if (region == DungeonRegion.Desert)
                 {
                     Check(hall.roomSize.x * hall.roomSize.y > 5000 && hall.WaveCount == 3
-                        && Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge).WaveCount == 2,
-                        "The desert contains a three-wave basin and a two-wave ridge");
+                        && Game.rooms.Count(room => room.WaveCount > 1) == 1
+                        && Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge).WaveCount == 1,
+                        "The desert reserves its wave encounter for the open basin");
                 }
                 if (region == DungeonRegion.Desert)
                     Check(renderers.Any(renderer => renderer.enabled && renderer.name == "Desert Rock Chunk"),
@@ -133,6 +213,111 @@ public partial class AdvancedDungeonTestRunner
         }
     }
 
+    IEnumerator TestQuarryRockCollisions()
+    {
+        var rockMesh = Resources.Load<GameObject>("DungeonScenery/RegionSandstone").GetComponentInChildren<MeshFilter>().sharedMesh;
+        foreach (var (depth, seed) in new[] { (9, 101), (9, 8), (10, 150), (10, 6) })
+        {
+            Game.DepthOverride = depth;
+            Game.SeedOverride = seed;
+            Game.BeginExpedition();
+            yield return WaitGenerated();
+            Check(Game.IsPlaying && Game.generator.NavigationVerified, $"Quarry depth {depth}, seed {seed} retains its doorways and NavMesh");
+            var rocks = Game.generator.World.GetComponentsInChildren<Transform>().Where(t => t.name == "RegionSandstone").ToArray();
+            Check(rocks.Length > 24 && rocks.All(rock => rock.GetComponentsInChildren<MeshCollider>().Any(c => c.enabled && c.sharedMesh == rockMesh))
+                && rocks.Any(rock => rock.GetComponentsInChildren<MeshRenderer>().Any(r => r.isPartOfStaticBatch)),
+                "Interior rocks, corner rocks and boundary rock segments have the original collision mesh and retain rendering batches");
+            var smallRocks = Game.generator.World.GetComponentsInChildren<Transform>().Where(t => t.name == "CaveBoulder").ToArray();
+            Check(smallRocks.Length > 0 && smallRocks.All(rock => rock.GetComponentInChildren<MeshCollider>() != null),
+                "The quarry's small brazier-side rocks have collision as well");
+            if (depth == 9 && seed == 101)
+            {
+                var pass = Game.rooms.First(room => room.template == RoomTemplate.AshPass);
+                var stone = rocks.Where(rock => rock.parent == pass.transform).OrderBy(rock => (rock.position - pass.transform.position).sqrMagnitude).First();
+                var collider = stone.GetComponentInChildren<MeshCollider>();
+                Vector3 direction = Vector3.ProjectOnPlane(stone.position - pass.transform.position, Vector3.up).normalized;
+                var ray = new Ray(pass.transform.position + Vector3.up * .72f, direction);
+                Check(collider.Raycast(ray, out var face, 14), "The playable quarry passage has a collidable rock face at player height");
+                Vector3 start = face.point - direction * 2.6f;
+                start.y = pass.transform.position.y + .06f;
+                foreach (var movement in new[] { Key.LeftShift, Key.C })
+                {
+                    Move(start, Quaternion.LookRotation(direction).eulerAngles.y);
+                    yield return new WaitForSeconds(.12f);
+                    Keys(Key.W, movement);
+                    var player = Game.player;
+                    var body = player.GetComponent<Rigidbody>();
+                    float furthest = 0;
+                    bool crossedRockFace = false, movementStarted = false;
+                    float limit = Time.time + .68f;
+                    while (Time.time < limit)
+                    {
+                        furthest = Mathf.Max(furthest, Vector3.Dot(body.position - start, direction));
+                        movementStarted |= movement == Key.C ? player.IsDodging : player.IsSprinting;
+                        Vector3 view = player.playerCamera.position;
+                        float viewTravel = Vector3.Dot(view - start, direction) + 1;
+                        crossedRockFace |= collider.Raycast(new Ray(view - direction * viewTravel, direction), out _, viewTravel - .025f);
+                        yield return null;
+                    }
+                    Keys();
+                    Check(movementStarted && furthest > .8f && furthest < 2.6f && !crossedRockFace,
+                        $"{movement} reaches the quarry rock without the player or camera crossing its visible surface ({furthest:F2} m)");
+                }
+            }
+            Game.ReturnToHub();
+            yield return null;
+        }
+    }
+
+    IEnumerator TestDesertLayout()
+    {
+        var rosters = new[]
+        {
+            (4, new[] { 6, 7, 7 }, 6),
+            (5, new[] { 7, 7, 8 }, 6),
+            (6, new[] { 7, 8, 9 }, 7)
+        };
+        bool branchBeforeRaid = false, branchAfterRaid = false;
+        foreach (var (depth, waves, ridgeCount) in rosters)
+        {
+            foreach (int seed in new[] { 6, 8, 101, 150 })
+            {
+                Game.DepthOverride = depth;
+                Game.SeedOverride = seed;
+                Game.BeginExpedition();
+                yield return WaitGenerated();
+                Check(Game.IsPlaying && Game.generator.NavigationVerified, $"Desert depth {depth}, seed {seed} has reachable entrances and spawns");
+                var basin = Game.rooms.Single(room => room.template == RoomTemplate.DesertBasin);
+                var ridge = Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge);
+                var reward = Game.rooms.Single(room => room.rewardRoom);
+                var layout = Game.generator.Layout;
+                var links = layout.nodes.Select(node => node.neighbors).ToArray();
+                var mainRoute = DungeonLayout.Route(links, 0, layout.ExitIndex);
+                var detour = DungeonLayout.Route(links, 0, reward.roomIndex);
+                var directions = mainRoute.Zip(mainRoute.Skip(1), (from, to) => layout.nodes[to].cell - layout.nodes[from].cell);
+                var regular = Game.rooms.Where(room => room != basin && !room.rewardRoom && room.tacticalSpawns.Length > 0).ToArray();
+                var basinCounts = basin.tacticalSpawns.GroupBy(spawn => spawn.wave).OrderBy(group => group.Key).Select(group => group.Count());
+                Check(basin.WaveCount == 3 && Game.rooms.Count(room => room.WaveCount > 1) == 1 && basinCounts.SequenceEqual(waves)
+                    && ridge.WaveCount == 1 && ridge.tacticalSpawns.Length == ridgeCount && ridge.tacticalSpawns.All(spawn => spawn.wave == 0),
+                    $"Desert depth {depth}, seed {seed} reserves the only wave encounter for the basin");
+                Check(basin.roomSize.x * basin.roomSize.y > 5000 && regular.Length == 5 && regular.All(room =>
+                        Mathf.Max(room.roomSize.x, room.roomSize.y) <= 44 && room.WaveCount == 1)
+                    && mainRoute.Contains(basin.roomIndex) && mainRoute.Contains(Game.rooms.Single(room => room.template == RoomTemplate.WideHall).roomIndex),
+                    "Regular-sized combat rooms make up the route around the single large raid room");
+                Check(!mainRoute.Contains(ridge.roomIndex) && !mainRoute.Contains(reward.roomIndex) && detour.Contains(ridge.roomIndex)
+                    && layout.CellSpacing == DungeonLayout.CellSize && directions.Distinct().Count() > 1,
+                    "The main route turns through regular corridors and the lookout and oasis form an optional branch");
+                branchBeforeRaid |= !detour.Contains(basin.roomIndex);
+                branchAfterRaid |= detour.Contains(basin.roomIndex);
+                Check(!basin.Started && !ridge.Started && basin.Residents.Length == 0 && ridge.Residents.Length == 0,
+                    "The denser encounters leave unvisited desert rooms without live enemies");
+                Game.ReturnToHub();
+                yield return null;
+            }
+        }
+        Check(branchBeforeRaid && branchAfterRaid, "Different seeds attach the optional oasis branch before or after the basin");
+    }
+
     IEnumerator TestDesertWaveProgression()
     {
         Game.DepthOverride = 6;
@@ -140,13 +325,23 @@ public partial class AdvancedDungeonTestRunner
         Game.BeginExpedition();
         yield return WaitGenerated();
         Check(Game.IsPlaying, "The live depth-six desert generates");
-        yield return ClearTestRoom(Game.rooms[0]);
         var basin = Game.rooms.Single(room => room.template == RoomTemplate.DesertBasin);
+        var ridge = Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge);
+        var treasury = Game.rooms.Single(room => room.rewardRoom);
+        var graph = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
+        foreach (int step in DungeonLayout.Route(graph, 0, basin.roomIndex).SkipLast(1))
+        {
+            var room = Game.rooms[step];
+            yield return ClearTestRoom(room);
+            Check(room.WaveCount == 1 && room.WaveNumber == 1 && room.Cleared, "A regular approach room clears after one fight");
+        }
         yield return Enter(basin.roomIndex);
-        Check(basin.WaveCount == 3 && basin.WaveNumber == 1 && basin.Residents.Length == 3,
-            "Only the first three enemies are instantiated at the start of the basin encounter");
+        Check(basin.WaveCount == 3 && basin.WaveNumber == 1 && basin.Residents.Length == 7 && ridge.Residents.Length == 0,
+            "The seven opening guards are live and later waves and the ridge are still unspawned");
         var terrain = Game.generator.Layout.nodes[basin.roomIndex].terrainForward;
         var view = Quaternion.LookRotation(new Vector3(terrain.x, 0, terrain.y));
+        Check(BothFlanksOccupied(basin, view) && basin.FirstAttackAllowedAt > Time.time,
+            "The opening guards cover both sides of the basin and respect the entry grace period");
         Move(basin.transform.position + view * new Vector3(-4, .06f, -23), view.eulerAngles.y);
         yield return null;
         Capture("desert-wave");
@@ -162,25 +357,45 @@ public partial class AdvancedDungeonTestRunner
         Check(basin.Residents.Length == 0, "The next group is not created during the breather");
         yield return WaitForSpawns(basin);
         Freeze();
-        Check(basin.Residents.Length == 3 && basin.Residents.All(enemy =>
+        Check(basin.Residents.Length == 8 && basin.Residents.All(enemy =>
             Vector3.ProjectOnPlane(enemy.transform.position - occupied, Vector3.up).magnitude > 8),
             "The second group uses safe spawn positions even when the player stands at a planned arrival");
-        Check(Game.RunGold - gold == 3 * ExpeditionBalance.KillGold(Game.Depth, false),
+        Check(Game.RunGold - gold == 7 * ExpeditionBalance.KillGold(Game.Depth, false),
             "The room completion reward has not been paid during the waves");
+        foreach (var enemy in basin.Residents) enemy.TakeDamage(10000);
+        yield return WaitForSpawns(basin);
+        Freeze();
+        Check(basin.WaveNumber == 3 && basin.Residents.Length == 9 && BothFlanksOccupied(basin, view),
+            "Nine final-wave enemies occupy both flanks before the basin opens");
         yield return ClearTestRoom(basin);
         Check(basin.Cleared && basin.WaveNumber == 3 && basin.gates.All(gate => !gate.activeSelf),
             "The final wave opens the exits without a button");
-        var treasury = Game.rooms.Single(room => room.rewardRoom);
-        yield return Enter(treasury.roomIndex);
-        Check(treasury.Started && treasury.Cleared, "The oasis becomes accessible after the basin clear");
-        var ridge = Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge);
+        int antechamber = Game.rooms.Length - 2;
+        foreach (int step in DungeonLayout.Route(graph, basin.roomIndex, antechamber).Skip(1))
+        {
+            yield return Enter(step);
+            yield return ClearTestRoom(Game.rooms[step]);
+        }
+        Check(Game.generator.Boss.CanEnter && !ridge.Started && !treasury.Started,
+            "The main route opens the boss entrance without visiting the optional lookout or oasis");
         yield return Enter(ridge.roomIndex);
-        Check(ridge.Residents.Any(enemy => enemy.role == EnemyRole.Sniper && enemy.transform.position.y > 2),
-            "The second battlefield starts with a real elevated sniper");
+        Check(ridge.WaveNumber == 1 && ridge.Residents.Length == 7 && BothFlanksOccupied(ridge, view)
+            && ridge.Residents.Any(enemy => enemy.role == EnemyRole.Sniper && enemy.transform.position.y > 2),
+            "The compact lookout has seven guards across both flanks and the higher platform in one encounter");
         yield return ClearTestRoom(ridge);
-        yield return Enter(Game.rooms.Length - 2);
-        Check(Game.generator.Boss.CanEnter, "Clearing the desert route unlocks the boss entrance");
+        Check(ridge.Cleared && !ridge.Spawning && ridge.WaveNumber == 1, "Clearing the ridge finishes the encounter without reinforcements");
+        yield return Enter(treasury.roomIndex);
+        Check(treasury.Started && treasury.Cleared && RogueInteractable.All.Single(item => item.kind == InteractionKind.Treasure).CanUse,
+            "The oasis chest is available on the lookout branch");
         Game.ReturnToHub();
+    }
+
+    static bool BothFlanksOccupied(DungeonRoom room, Quaternion facing)
+    {
+        Vector3 right = facing * Vector3.right;
+        float distance = (Mathf.Abs(right.x) > .5f ? room.roomSize.x : room.roomSize.y) * .2f;
+        return room.Residents.Any(enemy => Vector3.Dot(enemy.Anchor - room.transform.position, right) < -distance)
+            && room.Residents.Any(enemy => Vector3.Dot(enemy.Anchor - room.transform.position, right) > distance);
     }
 
     IEnumerator TestAdditionalBossPatterns()
@@ -289,7 +504,7 @@ public partial class AdvancedDungeonTestRunner
         encounter.BeginIntro(); encounter.CompleteIntro();
         Game.player.maxHealth = Game.player.currentHealth = 1600;
         Move(encounter.Local(new Vector3(0, .07f, -19)), encounter.facing.eulerAngles.y);
-        yield return WaitForRaidAction(encounter.Actor, "화석 야수 화염 브레스");
+        yield return WaitForRaidAction(encounter.Actor, "화염 분사");
         float health = Game.player.currentHealth;
         yield return new WaitForSeconds(1.42f);
         var flame = encounter.Actor.GetComponentInChildren<ParticleSystem>();
@@ -301,7 +516,7 @@ public partial class AdvancedDungeonTestRunner
         Game.player.playerCamera.rotation = Quaternion.LookRotation(flame.transform.position - Game.player.playerCamera.position);
         Capture("fossil-fire-breath");
         encounter.Health.TakeDamage(encounter.Health.Maximum * .67f);
-        yield return WaitForRaidAction(encounter.Actor, "화석 야수 휩쓰는 화염");
+        yield return WaitForRaidAction(encounter.Actor, "휩쓰는 화염");
         Check(encounter.Actor.PhaseTwo && encounter.Actor.CurrentPattern == BossPattern.RexFlameBreath,
             "The second phase adds the sweeping fire breath");
         Game.ReturnToHub();

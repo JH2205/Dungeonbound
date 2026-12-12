@@ -46,16 +46,16 @@ namespace FPSGame
         public string BossName => NameFor(kind);
         internal static string NameFor(BossKind kind) => kind switch
         {
-            BossKind.Enforcer => "철갑 집행자",
-            BossKind.Marksman => "황혼의 사수",
-            BossKind.Wyvern => "잿불 비룡",
-            BossKind.Colossus => "흑철 거신",
-            BossKind.Mimic => "금고 미믹",
-            BossKind.Anglerfish => "수몰 아귀",
-            BossKind.Twins => "재의 쌍둥이",
-            BossKind.Ghost => "묘역 망령",
-            BossKind.Tyrannosaur => "화석 야수",
-            _ => "유적 포격수"
+            BossKind.Enforcer => "문지기",
+            BossKind.Marksman => "망루 사수",
+            BossKind.Wyvern => "비룡",
+            BossKind.Colossus => "주조 거인",
+            BossKind.Mimic => "미믹",
+            BossKind.Anglerfish => "아귀",
+            BossKind.Twins => "쌍둥이 용병",
+            BossKind.Ghost => "묘지기",
+            BossKind.Tyrannosaur => "티라노사우루스",
+            _ => "포대장"
         };
         public float Fade { get; private set; }
         public float IntroElapsed { get; private set; }
@@ -430,11 +430,11 @@ namespace FPSGame
             actor.gameObject.SetActive(false);
             if (!visual.isActiveAndEnabled) visual.Open(Game.VictoryCue);
             while (!visual.IsReady) yield return null;
-            Game.ui.Notify(Game.Depth == DungeonLayout.MaxDepth ? "화석 야수를 쓰러뜨렸습니다. 포탈에서 골드를 정산하고 거점으로 돌아가세요."
-                : "이동 포탈이 열렸습니다. 포탈에서 다음 깊이 또는 거점 귀환을 선택하세요.");
+            Game.ui.Notify(Game.Depth == DungeonLayout.MaxDepth ? BossName + " 격파 · 이동문에서 정산 후 귀환"
+                : "이동문이 열렸습니다. 계속 내려가거나 초소로 돌아갈 수 있습니다.");
         }
 
-        public void DropSupply(int index) => generator.Supply(Local(new Vector3(index == 0 ? -12 : 12, .7f, -2)), transform);
+        public void DropSupply(int index) => generator.Supply(Local(new Vector3(index == 0 ? -12 : 12, .7f, -2)), transform, PickupItem.PickupType.BossSupply);
         void StopCombat()
         {
             if (Actor != null) { Actor.StopFight(); Actor.health.Vulnerable = false; }

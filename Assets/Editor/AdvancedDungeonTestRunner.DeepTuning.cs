@@ -86,7 +86,7 @@ public partial class AdvancedDungeonTestRunner
 
         Move(Game.dungeonSpawn.position, Game.dungeonSpawn.eulerAngles.y);
         yield return new WaitForSecondsRealtime(.16f);
-        Keys(Key.LeftAlt);
+        Keys(Key.C);
         yield return new WaitForSecondsRealtime(.13f);
         Keys();
         Check(Game.player.IsDodging && Mathf.Abs(Game.player.CurrentStamina - 98) < .5f,
@@ -157,7 +157,7 @@ public partial class AdvancedDungeonTestRunner
         boss = Game.generator.Boss;
         boss.BeginIntro(); boss.CompleteIntro();
         Game.player.maxHealth = Game.player.currentHealth = 1000;
-        yield return WaitForRaidAction(boss.Actor, "화석 야수 발구르기 준비");
+        yield return WaitForRaidAction(boss.Actor, "발구르기 준비");
         var animation = boss.Actor.GetComponentInChildren<Animation>();
         var jump = animation.Cast<AnimationState>().Single(clip => clip.name.EndsWith("TRex_Jump"));
         float deadline = Time.time + 4;
@@ -172,15 +172,15 @@ public partial class AdvancedDungeonTestRunner
             }
             yield return null;
         }
-        yield return WaitForRaidAction(boss.Actor, "화석 야수 착지 충격파");
+        yield return WaitForRaidAction(boss.Actor, "착지 충격파");
         Check(observedJump && jump.time >= .65f, "The shockwave starts at the original animation's landing pose");
-        yield return WaitForRaidAction(boss.Actor, "화석 야수 부채꼴 깨물기");
+        yield return WaitForRaidAction(boss.Actor, "부채꼴 깨물기");
         Vector3 pose = boss.Actor.transform.forward;
         Vector3 toPlayer = Vector3.ProjectOnPlane(Game.player.transform.position - boss.Actor.transform.position, Vector3.up);
         yield return new WaitForSeconds(.86f);
         Check(Vector3.Angle(pose, toPlayer) < 8 && Vector3.Angle(pose, boss.Actor.transform.forward) < 1,
             "The Rex faces and keeps the same frontal bite direction as its telegraph");
-        yield return WaitForRaidAction(boss.Actor, "화석 야수 꼬리 휩쓸기");
+        yield return WaitForRaidAction(boss.Actor, "꼬리 휩쓸기");
         Game.ReturnToHub();
     }
 

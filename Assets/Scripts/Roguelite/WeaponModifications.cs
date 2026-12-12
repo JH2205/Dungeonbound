@@ -37,7 +37,7 @@ namespace FPSGame
         {
             WeaponModification.FocusedChoke => "산탄 퍼짐 35% 감소",
             WeaponModification.DodgeChoke => "회피 후 2.5초 안에 쏜 첫 산탄 피해 +35%",
-            WeaponModification.LargeMagazine => "탄창 용량 +30% · 재장전 시간 +15%",
+            WeaponModification.LargeMagazine => "탄창 용량 +30% · 예비 탄창 수 유지 · 재장전 시간 +15%",
             WeaponModification.QuickMagazine => "재장전 시간 25% 감소",
             WeaponModification.PrecisionOptic => "머리 부근에 맞으면 피해 +35%",
             WeaponModification.QuickOptic => "조준 확대·해제 속도 +55%",
@@ -91,7 +91,7 @@ namespace FPSGame
                 return false;
             }
 
-            ApplyMagazine(weapon);
+            ApplyAmmoCapacity(weapon);
             weapons.weapons[weapon].ResetAmmo();
             weapons.EquipImmediately(weapon);
             if (!owned) Sound.Play(DungeonSound.Upgrade, .53f);
@@ -99,11 +99,18 @@ namespace FPSGame
             return true;
         }
 
-        void ApplyMagazine(int index)
+        void ApplyAmmoCapacity(int index, bool loadNewCapacity = false)
         {
-            int size = baseMagazines[index];
-            weapons.weapons[index].magazineSize = ActiveModification(index) == WeaponModification.LargeMagazine
+            var weapon = weapons.weapons[index];
+            int oldMagazine = weapon.magazineSize;
+            int oldReserve = weapon.maxReserveAmmo;
+            int size = baseMagazines[index] + Progress.ammoLevel * AmmoRoundsPerLevel;
+            int equippedSize = ActiveModification(index) == WeaponModification.LargeMagazine
                 ? Mathf.RoundToInt(size * 1.30f) : size;
+            weapon.magazineSize = equippedSize + expeditionMagazineBonus;
+            weapon.maxReserveAmmo = weapon.magazineSize * reserveMagazines[index];
+            if (loadNewCapacity)
+                weapon.LoadExtraAmmo(weapon.magazineSize - oldMagazine, weapon.maxReserveAmmo - oldReserve);
         }
     }
 }

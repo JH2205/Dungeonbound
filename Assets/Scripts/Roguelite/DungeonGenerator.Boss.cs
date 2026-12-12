@@ -84,11 +84,11 @@ namespace FPSGame
             return room;
         }
 
-        public PickupItem Supply(Vector3 position, Transform parent)
+        public PickupItem Supply(Vector3 position, Transform parent, PickupItem.PickupType type = PickupItem.PickupType.Supply)
         {
             var cube = Cube("Supply Cube", position, Vector3.one * .55f, palette.portal, parent);
             cube.GetComponent<Collider>().isTrigger = true;
-            var item = cube.AddComponent<PickupItem>(); item.type = PickupItem.PickupType.Supply; item.lifetime = 45;
+            var item = cube.AddComponent<PickupItem>(); item.type = type; item.lifetime = 45;
             return item;
         }
 

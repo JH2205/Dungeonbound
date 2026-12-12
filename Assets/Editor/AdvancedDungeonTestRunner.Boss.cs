@@ -5,12 +5,95 @@ using FPSGame;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.LowLevel;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using Object = UnityEngine.Object;
 
 public partial class AdvancedDungeonTestRunner
 {
+    IEnumerator TestSealedPassageAndPickupReload()
+    {
+        Game.SeedOverride = 101;
+        Game.DepthOverride = 1;
+        Game.BeginExpedition();
+        yield return WaitGenerated();
+        Check(Game.IsPlaying && Game.generator.NavigationVerified, "The ruins connect after fitting their doorway and roof");
+        Check(!Game.mainLight.enabled, "Enclosed ruins skip the outdoor directional shadows");
+        var antechamber = Game.rooms[^2];
+        var arena = Game.generator.Boss;
+        var incoming = antechamber.entrances.OrderBy(door => Vector3.Dot(
+            door.position - antechamber.transform.position, arena.facing * Vector3.forward)).First();
+        Vector3 outward = -incoming.forward;
+        Vector3 origin = incoming.position + incoming.forward * .7f;
+        Physics.SyncTransforms();
+        Check(Physics.Raycast(origin + Vector3.up * 5.2f, outward, out var top, 6, ~0, QueryTriggerInteraction.Ignore)
+            && top.collider.name == "Door Lintel",
+            "The former sky gap is covered by the lintel over the incoming tunnel");
+        Check(Physics.Raycast(origin + Vector3.up * 1.6f + incoming.right * 3.45f, outward, out _, 6, ~0, QueryTriggerInteraction.Ignore)
+            && !Physics.Raycast(origin + Vector3.up * 1.6f, outward, out _, 6, ~0, QueryTriggerInteraction.Ignore),
+            "The sides of the passage are sealed and its walking lane stays clear");
+        var seal = arena.transform.Find("Arena Entry Seal");
+        Check(seal.gameObject.activeInHierarchy && seal.GetComponentInChildren<Collider>().enabled && !arena.CanEnter,
+            "The boss seal remains physically closed before the approach is cleared");
+
+        Move(antechamber.transform.position + Vector3.up * .06f, Quaternion.LookRotation(outward).eulerAngles.y);
+        yield return null;
+        Capture("ruins-doorway-closed", 1280, 720);
+        Check(Game.rooms.Any(room => room != antechamber && room.GetComponentsInChildren<MeshRenderer>()
+            .Any(renderer => renderer.enabled && renderer.forceRenderingOff))
+            && antechamber.GetComponentsInChildren<MeshRenderer>().Any(renderer => renderer.enabled && !renderer.forceRenderingOff),
+            "Ruins visibility skips remote geometry and keeps the player's room rendered");
+
+        var gun = Game.weapons.GetCurrentWeapon();
+        gun.currentClip = 5;
+        gun.currentReserve = 12;
+        Keys(Key.R);
+        yield return new WaitForSecondsRealtime(.25f);
+        Keys();
+        Check(gun.IsReloading(), "Keyboard R starts the reload animation before the supply pickup");
+        var crate = Game.generator.Supply(Game.player.transform.position + Vector3.up * .65f, antechamber.transform);
+        int expectedReserve = Mathf.Min(gun.maxReserveAmmo, 12 + Mathf.RoundToInt(gun.maxReserveAmmo * crate.ammoValue));
+        float deadline = Time.realtimeSinceStartup + .65f;
+        while (crate != null && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(crate == null && gun.IsReloading() && gun.currentClip == 5 && gun.currentReserve == expectedReserve
+            && Game.weapons.ammoText.text == "RELOADING...",
+            "Collecting an actual supply cube keeps reload feedback and applies only the spare rounds immediately");
+        deadline = Time.realtimeSinceStartup + 3;
+        while (gun.IsReloading() && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(!gun.IsReloading() && gun.currentClip == gun.magazineSize && gun.currentReserve == expectedReserve,
+            "The completed reload receives the cube's magazine without spending spare rounds");
+        Game.ReturnToHub();
+        Check(Game.mainLight.enabled, "Returning outdoors restores the directional light");
+
+        Move(Game.hubSpawn.position);
+        Keys(Key.W, Key.LeftShift);
+        yield return new WaitForSecondsRealtime(.23f);
+        Check(Game.player.IsSprinting, "Shift still sprints while moving");
+        Keys();
+        Move(Game.hubSpawn.position);
+        yield return new WaitForSecondsRealtime(.1f);
+        Keys(Key.Q);
+        yield return new WaitForSecondsRealtime(.14f);
+        Check(!Game.player.IsDodging, "Q no longer performs the dodge");
+        Keys(Key.LeftCtrl);
+        yield return new WaitForSecondsRealtime(.14f);
+        Check(Game.player.IsCrouching && !Game.player.IsDodging, "Left Ctrl still crouches");
+        Keys();
+        yield return new WaitForSecondsRealtime(.10f);
+        Keys(Key.C);
+        yield return new WaitForSecondsRealtime(.14f);
+        Keys();
+        Check(Game.player.IsDodging, "C performs the real dodge through the input binding");
+        Move(Game.hubSpawn.position);
+        yield return new WaitForSecondsRealtime(.7f);
+        mouse.MakeCurrent();
+        InputSystem.QueueStateEvent(mouse, new MouseState().WithButton(MouseButton.Back));
+        yield return new WaitForSecondsRealtime(.14f);
+        Mouse(false);
+        Check(Game.player.IsDodging, "The mouse back button performs the same dodge");
+    }
+
     IEnumerator PrepareBossArena(int seed, BossKind? selected = null)
     {
         Game.ReturnToHub();
@@ -40,7 +123,7 @@ public partial class AdvancedDungeonTestRunner
     {
         var crate = room.GetComponentsInChildren<PickupItem>().Single();
         var trigger = crate.GetComponent<BoxCollider>();
-        Check(!room.Started && crate.type == PickupItem.PickupType.Supply && crate.lifetime == 0
+        Check(!room.Started && crate.type == PickupItem.PickupType.BossSupply && crate.lifetime == 0
             && crate.bobbingAmount == 0 && crate.rotationSpeed == 0 && trigger.isTrigger
             && crate.GetComponentInChildren<TMPro.TextMeshPro>().text == "보급",
             "The labelled, stationary crate is already present before the antechamber is visited and does not expire");
@@ -68,7 +151,7 @@ public partial class AdvancedDungeonTestRunner
         var weapon = Game.weapons.GetCurrentWeapon();
         Move(antechamber.transform.position + Vector3.up * .06f);
         yield return new WaitForSecondsRealtime(.15f);
-        Keys(Key.LeftAlt);
+        Keys(Key.C);
         yield return new WaitForSecondsRealtime(.13f);
         Keys();
         var slide = Game.Sound.Clip(DungeonSound.Dodge);
@@ -77,18 +160,54 @@ public partial class AdvancedDungeonTestRunner
             "A real slide still uses its normal stamina and the replacement cue fits the movement");
 
         player.TakeDamage(30);
-        weapon.currentReserve = 0;
-        float health = player.currentHealth;
-        float stamina = player.CurrentStamina;
-        int expectedAmmo = Mathf.RoundToInt(weapon.maxReserveAmmo * crate.ammoValue);
+        foreach (var gun in Game.weapons.weapons)
+        {
+            gun.currentClip = 5;
+            gun.currentReserve = 0;
+        }
         player.ResetForExpedition(crate.transform.position + Vector3.up * .06f, 0, false);
         yield return new WaitForSecondsRealtime(.16f);
-        Check(crate == null && Mathf.Abs(player.currentHealth - health - 15) < .1f
-            && Mathf.Abs(player.CurrentStamina - stamina - 35) < .5f && weapon.currentReserve == expectedAmmo,
-            "Touching the crate restores health, reserve ammo and stamina once");
+        Check(crate == null && player.currentHealth == player.maxHealth && player.CurrentStamina == player.maxStamina
+            && Game.weapons.weapons.All(gun => gun.currentClip == gun.magazineSize && gun.currentReserve == gun.maxReserveAmmo),
+            "The antechamber crate fills health, stamina, all magazines and spare ammunition");
         Game.EnterRoom(antechamber.roomIndex);
         Check(antechamber.GetComponentsInChildren<PickupItem>().Length == 0,
             "An empty supply spot stays empty on the same expedition");
+
+        var arena = Game.generator.Boss;
+        arena.BeginIntro(); arena.CompleteIntro();
+        Move(arena.playerStart.position, arena.facing.eulerAngles.y);
+        yield return new WaitForSecondsRealtime(.12f);
+        Keys(Key.C);
+        yield return new WaitForSecondsRealtime(.13f);
+        Keys();
+        player.TakeDamage(37);
+        foreach (var gun in Game.weapons.weapons)
+        {
+            gun.currentClip = 4;
+            gun.currentReserve = 9;
+        }
+        Keys(Key.R);
+        yield return new WaitForSecondsRealtime(.19f);
+        Keys();
+        Check(weapon.IsReloading() && player.currentHealth < player.maxHealth && player.CurrentStamina < player.maxStamina,
+            "The in-fight refill test starts with a real reload and depleted vitals");
+        arena.Health.TakeDamage(arena.Health.Maximum * .32f);
+        var cube = arena.GetComponentsInChildren<PickupItem>().Single();
+        Check(cube.type == PickupItem.PickupType.BossSupply && cube.lifetime == 45, "Crossing 70 percent drops a full supply cube");
+        player.ResetForExpedition(cube.transform.position + Vector3.down * .55f, 0, false);
+        float deadline = Time.realtimeSinceStartup + .5f;
+        while (cube != null && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(cube == null && weapon.IsReloading() && player.currentHealth == player.maxHealth && player.CurrentStamina == player.maxStamina
+            && Game.weapons.weapons.All(gun => gun.currentReserve == gun.maxReserveAmmo),
+            "The combat cube fills both vitals and reserves without interrupting the reload");
+        deadline = Time.realtimeSinceStartup + 3;
+        while (weapon.IsReloading() && Time.realtimeSinceStartup < deadline) yield return null;
+        Check(!weapon.IsReloading() && Game.weapons.weapons.All(gun => gun.currentClip == gun.magazineSize && gun.currentReserve == gun.maxReserveAmmo),
+            "The active magazine finishes full without consuming any of the supplied reserves");
+        arena.Health.TakeDamage(arena.Health.Maximum * .36f);
+        Check(arena.GetComponentsInChildren<PickupItem>().Single().type == PickupItem.PickupType.BossSupply,
+            "Crossing 35 percent drops a second full supply cube");
         Game.ReturnToHub();
     }
 
@@ -110,6 +229,16 @@ public partial class AdvancedDungeonTestRunner
         var buttons = DepthMenuButtons();
         Check(buttons.Length == 10 && buttons[0].interactable && buttons.Skip(1).All(button => !button.interactable),
             "A fresh save shows ten depths with only depth one selectable");
+        string[] roster = { "미믹", "문지기", "망루 사수", "포대장", "아귀", "쌍둥이 용병", "묘지기", "비룡", "주조 거인", "티라노사우루스" };
+        Check(buttons.Select((button, index) => button.GetComponentsInChildren<TMPro.TMP_Text>()
+            .Any(label => label.text.EndsWith(roster[index], StringComparison.Ordinal))).All(found => found),
+            "The ten depth rows show the updated boss roster, in order");
+        string[] regions = { "철문성 지하", "마른 강", "밀림 사원", "현무암 채석장" };
+        Check(new[] { 1, 4, 7, 9 }.Select(depth => DungeonLayout.Create(101, depth).RegionName).SequenceEqual(regions),
+            "All four regions have their new display names");
+        var signs = Game.hubGeometry.GetComponentsInChildren<TMPro.TextMeshPro>().Select(label => label.text).ToArray();
+        Check(new[] { DungeonNames.Hub, DungeonNames.Armory, DungeonNames.Workshop, DungeonNames.Entrance }
+            .All(name => signs.Contains(name)), "The authored hub signs agree with the UI labels");
         Capture("depth-selection-initial", 1280, 720);
         buttons[1].onClick.Invoke();
         Check(!Game.Generating && Game.State == ExpeditionState.Hub, "A direct call for a locked depth cannot start the expedition");
@@ -122,6 +251,11 @@ public partial class AdvancedDungeonTestRunner
         yield return WaitGenerated();
         Check(Game.IsPlaying && Game.Depth == 1 && Game.generator.Boss.kind == BossKind.Mimic,
             "Choosing depth one starts a new run with its fixed Mimic boss");
+        yield return null;
+        var hudLabels = GameObject.Find("Roguelite HUD").GetComponentsInChildren<TMPro.TMP_Text>();
+        Check(hudLabels.Any(label => label.text.StartsWith(DungeonNames.Ruins, StringComparison.Ordinal))
+            && hudLabels.Any(label => label.text.StartsWith("진입실", StringComparison.Ordinal)),
+            "The first depth displays its new region and entrance names on the HUD");
         yield return ReachBossArena();
         Check(Game.UnlockedDepth == 1 && ProgressionSave.Load().highestClearedDepth == 0,
             "Clearing ordinary rooms does not unlock the next depth");
@@ -209,7 +343,7 @@ public partial class AdvancedDungeonTestRunner
         Check(Game.CinematicActive && Time.timeScale == 1 && !Game.CanShoot && !renderer.enabled, "Cinematic input lock runs independently of pause and hides the first-person gun");
         Check(Game.Sound.Soundscape == DungeonSoundscape.Boss && PlayingTrack(DungeonSound.BossLoop) != null,
             "The boss entrance switches to the ordinary combat background track");
-        Game.player.TakeDamage(100); Keys(Key.W, Key.LeftShift, Key.LeftAlt); Mouse(true); yield return new WaitForSecondsRealtime(.2f); Keys(); Mouse(false);
+        Game.player.TakeDamage(100); Keys(Key.W, Key.LeftShift, Key.C); Mouse(true); yield return new WaitForSecondsRealtime(.2f); Keys(); Mouse(false);
         Check(Game.player.currentHealth == hp && Mathf.Abs(Game.player.CurrentStamina - stamina) < .01f, "Cinematic blocks incoming damage, running and dodge stamina costs");
         Game.ui.ShowPause(); float elapsed = encounter.IntroElapsed; yield return new WaitForSecondsRealtime(.4f);
         Check(encounter.IntroElapsed == elapsed && Game.CinematicActive, "ESC pause freezes the entrance without releasing its input lock");

@@ -41,7 +41,7 @@ namespace FPSGame
         {
             if (!Vulnerable || Dead || amount <= 0 || encounter.State != BossEncounterState.Fighting) return;
             float multiplier = encounter.kind != BossKind.Colossus && actor.CounterOpen ? 1.35f : 1;
-            Current = Mathf.Max(0, Current - amount * multiplier * actor.ExpansionArmor);
+            Current = Mathf.Max(0, Current - amount * multiplier * actor.ExpansionArmor * actor.FrontalGuard);
             encounter.OnBossDamaged();
             // 결산은 LateUpdate에서 수행. 같은 물리 프레임의 플레이어 사망을 먼저 확인
         }

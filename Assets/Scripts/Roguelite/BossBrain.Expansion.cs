@@ -55,7 +55,7 @@ namespace FPSGame
                 case BossKind.Twins:
                     brain.BuildImportedBoss("Rogue_Hooded", 3.35f, .02f, RogueIdle);
                     brain.BuildTwin();
-                    brain.AddExpansionBody(Vector3.up * 1.64f, .76f, 3.28f);
+                    brain.AddExpansionBody(Vector3.up * (TwinHeight * .5f), TwinRadius, TwinHeight);
                     break;
                 case BossKind.Ghost:
                     brain.BuildImportedBoss("CryptGhost", 4.8f, .33f, GhostIdle, "Head", "Torso");
@@ -278,9 +278,20 @@ namespace FPSGame
                 decoy.name = "Crypt Reflection";
                 ghostDecoys[i] = decoy;
                 var anim = decoy.GetComponentInChildren<Animation>();
-                foreach (AnimationState state in anim)
-                    if (state.name.Contains(GhostIdle))
-                    { state.wrapMode = WrapMode.Loop; anim.Play(state.name); anim.Sample(); break; }
+                if (anim != null)
+                {
+                    // 원본 에셋의 기본 클립은 Death. 분신이 다시 켜질 때 자동으로 재생되지 않게 한다.
+                    anim.playAutomatically = false;
+                    anim.Stop();
+                    anim.clip = null;
+                    foreach (AnimationState state in anim)
+                    {
+                        if (!state.name.Contains(GhostIdle)) continue;
+                        state.wrapMode = WrapMode.Loop;
+                        anim.clip = state.clip;
+                        break;
+                    }
+                }
                 TintGhost(decoy.GetComponentsInChildren<Renderer>(), new Color(.52f, .59f, .77f));
                 decoy.SetActive(false);
             }
@@ -332,7 +343,15 @@ namespace FPSGame
 
         void ShowGhostDecoys(bool show)
         {
-            foreach (var decoy in ghostDecoys) decoy.SetActive(show);
+            foreach (var decoy in ghostDecoys)
+            {
+                decoy.SetActive(show);
+                if (!show) continue;
+                var anim = decoy.GetComponentInChildren<Animation>();
+                if (anim == null || anim.clip == null) continue;
+                anim.Play();
+                anim.Sample();
+            }
         }
     }
 }

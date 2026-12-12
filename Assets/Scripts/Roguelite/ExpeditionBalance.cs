@@ -16,8 +16,21 @@ namespace FPSGame
         }
 
         public static float EnemyDamage(int depth) => 1 + Pressure(depth) * .17f;
-        public static float BossHealth(int depth) => 1 + Pressure(depth) * .19f;
-        public static float BossDamage(int depth) => 1 + Pressure(depth) * .12f;
+        static float BossDepthProgress(int depth) => Mathf.InverseLerp(1, DungeonLayout.MaxDepth, depth);
+
+        public static float BossHealth(int depth)
+        {
+            float progress = BossDepthProgress(depth);
+            return 1 + Pressure(depth) * .245f + .13f * progress * progress;
+        }
+
+        public static float BossDamage(int depth)
+        {
+            float progress = BossDepthProgress(depth);
+            return 1 + Pressure(depth) * .155f + .075f * progress * progress;
+        }
+
+        public static float BossRecovery(int depth) => Mathf.Lerp(.82f, .64f, BossDepthProgress(depth));
 
         public static int KillGold(int depth, bool heavy) => (heavy ? 3 : 2) + GoldTier(depth) / 7;
 

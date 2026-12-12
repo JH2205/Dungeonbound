@@ -10,7 +10,7 @@ namespace FPSGame
         IEnumerator FightExpansion()
         {
             customArmor = Encounter.kind == BossKind.Mimic ? MimicArmor : Encounter.kind == BossKind.Tyrannosaur ? .83f : 1;
-            yield return new WaitForSeconds(.85f);
+            yield return new WaitForSeconds(.58f);
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
                 if (PhaseTwo && !phaseTwoAnnounced)
@@ -20,7 +20,8 @@ namespace FPSGame
                     Encounter.Game.Sound.PlayAt(DungeonSound.BossPhase, transform.position, .80f, 76);
                     if (Encounter.kind == BossKind.Anglerfish) yield return RaiseFlood();
                 }
-                switch (Encounter.kind)
+                if (SignatureDue) yield return FightSignature();
+                else switch (Encounter.kind)
                 {
                     case BossKind.Mimic: yield return MimicAttack(); break;
                     case BossKind.Anglerfish: yield return AnglerAttack(); break;
@@ -28,7 +29,7 @@ namespace FPSGame
                     case BossKind.Tyrannosaur: yield return RexAttack(); break;
                 }
                 AttacksCompleted++;
-                yield return new WaitForSeconds(PhaseTwo ? .38f : .67f);
+                yield return new WaitForSeconds((PhaseTwo ? .38f : .67f) * recoveryScale);
             }
         }
 
@@ -51,20 +52,22 @@ namespace FPSGame
 
         IEnumerator FightAsTwin()
         {
-            yield return new WaitForSeconds(.67f);
+            yield return new WaitForSeconds(.58f);
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
                 while (!Encounter.MayAttackAsTwin(whiteTwin) && !health.Dead)
                 {
-                    if (whiteTwin) yield return TwinReposition(18, 8.6f, .47f);
+                    if (twinRelayReady) yield return null;
+                    else if (whiteTwin) yield return TwinReposition(18, 8.6f, .47f);
                     else yield return TwinReposition(8.5f, 7f, .47f);
                 }
                 if (health.Dead) yield break;
                 bool alone = !Encounter.BothTwinsAlive;
-                bool ranged = alone && (AttacksCompleted & 1) != 0 ? !whiteTwin : whiteTwin;
+                bool ranged = alone && (RegularAttackIndex & 1) != 0 ? !whiteTwin : whiteTwin;
                 SetTwinWeapon(ranged);
                 CurrentPattern = BossPattern.None;
-                if (!alone && (AttacksCompleted & 1) != 0)
+                if (!alone && whiteTwin && SignatureDue) yield return FightSignature();
+                else if (!alone && (RegularAttackIndex & 1) != 0)
                 {
                     if (ranged) yield return TwinBoltTrap();
                     else yield return TwinScissorCut();
@@ -72,44 +75,9 @@ namespace FPSGame
                 else if (ranged) yield return TwinVolley(alone);
                 else yield return TwinBlade(alone);
                 AttacksCompleted++;
-                yield return new WaitForSeconds(alone ? .63f : .42f);
+                yield return new WaitForSeconds((alone ? .63f : .42f) * recoveryScale);
                 // 다른 쪽이 사격 예고를 시작할 때까지 이번 공격 구간을 닫는다.
                 Encounter.FinishTwinAttack(whiteTwin);
-                yield return null;
-            }
-        }
-
-        IEnumerator TwinReposition(float ideal, float speed, float duration)
-        {
-            Vector3 self = Ground(transform.position);
-            Vector3 player = Ground(Player.transform.position);
-            Vector3 away = self - player;
-            float distance = away.magnitude;
-            Vector3 axis = distance > .01f ? away / distance : -transform.forward;
-            Vector3 offset = axis * Mathf.Clamp(ideal - distance, -10, 10);
-            Vector3 tangent = Vector3.Cross(Vector3.up, axis) * (whiteTwin ? -1 : 1);
-            offset += tangent * (Mathf.Abs(ideal - distance) < 2 ? 4 : 1.4f);
-            SetExpansionClip(RogueRun, true, .91f);
-            for (float elapsed = 0; elapsed < duration; elapsed += Time.deltaTime)
-            {
-                self = Ground(transform.position);
-                Vector3 next = ArenaClamp(self + offset.normalized * (speed * Time.deltaTime), 33.5f);
-                Vector3 intent = (next - self).normalized;
-                float step = FreeTravel(self, intent, Vector3.Distance(next, self), .64f, .82f);
-                if (step < .016f)
-                {
-                    intent = tangent;
-                    step = FreeTravel(self, intent, (speed * Time.deltaTime) * .78f, .64f, .82f);
-                }
-                Vector3 position = ArenaClamp(self + intent * step, 33.5f);
-                if (Encounter.BothTwinsAlive)
-                {
-                    var partner = whiteTwin ? Encounter.Actor : Encounter.SecondaryActor;
-                    if (Vector3.Distance(position, Ground(partner.transform.position)) >= 1.65f)
-                        transform.position = position + Vector3.up * .04f;
-                }
-                else transform.position = position + Vector3.up * .04f;
-                Face(Player.transform.position);
                 yield return null;
             }
         }
@@ -124,13 +92,14 @@ namespace FPSGame
             Face(start + axis);
             SetExpansionClip("2H_Melee_Idle", true);
             float distance = Mathf.Clamp(DistanceToPlayer - 1.7f, 1.5f, alone ? 11 : 8.4f);
-            Vector3 end = ArenaClamp(start + axis * FreeTravel(start, axis, distance, .67f, .8f), 34);
+            float dashDistance = TwinDashClearance(start, axis, distance);
+            Vector3 end = start + axis * dashDistance;
             int attack = Pool.NextAttack();
             Pool.Strip((start + end) * .5f, axis, Vector3.Distance(start, end) * .5f + 1.8f, 1.4f, .81f, 20, attack);
             yield return new WaitForSeconds(.53f);
             SetExpansionClip("1H_Melee_Attack_Slice_Horizontal", false, 1.25f);
-            yield return MoveExpansion(end, .28f, 0);
-            if (alone) Pool.Sector(end, axis, .2f, 5.2f, 58, .57f, 19, attack);
+            yield return TwinDash(axis, dashDistance, .28f);
+            if (alone) Pool.Sector(Ground(transform.position), axis, .2f, 5.2f, 58, .57f, 19, attack);
             yield return new WaitForSeconds(alone ? .62f : .25f);
             SetExpansionClip(RogueIdle, true);
         }
@@ -221,7 +190,7 @@ namespace FPSGame
         IEnumerator GhostAttack()
         {
             CurrentPattern = BossPattern.None;
-            int pattern = AttacksCompleted % (PhaseTwo ? 5 : 4);
+            int pattern = RegularAttackIndex % (PhaseTwo ? 5 : 4);
             switch (pattern)
             {
                 case 0: yield return GhostEchoes(); break;
@@ -234,7 +203,12 @@ namespace FPSGame
             customArmor = 1;
             CounterOpen = true;
             SetExpansionClip(GhostIdle, true);
-            yield return new WaitForSeconds(1.45f);
+            yield return GhostRecovery();
+        }
+
+        IEnumerator GhostRecovery()
+        {
+            yield return new WaitForSeconds(Mathf.Max(.96f, 1.45f * recoveryScale));
             CounterOpen = false;
         }
 
@@ -367,7 +341,7 @@ namespace FPSGame
             int attack = Pool.NextAttack();
             Vector3 start = Ground(transform.position);
             Vector3 axis = AttackAxis(start);
-            int pattern = AttacksCompleted % (enraged ? 6 : 5);
+            int pattern = RegularAttackIndex % (enraged ? 6 : 5);
             switch (pattern)
             {
                 case 0:
@@ -398,12 +372,12 @@ namespace FPSGame
                     break;
             }
             SetExpansionClip(RexIdle, true);
-            yield return new WaitForSeconds(.82f);
+            yield return new WaitForSeconds(.82f * recoveryScale);
         }
 
         IEnumerator RexStomp(Vector3 center, int attack, bool enraged)
         {
-            Warn("화석 야수 발구르기 준비");
+            Warn("발구르기 준비");
             float reach = enraged ? 8 : 6.7f;
             const float speed = .84f;
             // 원본 점프 클립에서 양발이 바닥으로 돌아오는 시점은 0.667초다.
@@ -412,7 +386,7 @@ namespace FPSGame
             yield return new WaitForSeconds(.48f);
             SetExpansionClip("TRex_Jump", false, speed);
             yield return new WaitForSeconds(footContact);
-            Warn("화석 야수 착지 충격파");
+            Warn("착지 충격파");
             Pool.Danger(center, reach, .045f, 29, attack);
             Pool.Danger(center, enraged ? 40 : 32, 1.42f, 23, attack, true);
             yield return new WaitForSeconds(1.48f);
@@ -435,7 +409,7 @@ namespace FPSGame
                 Vector3 center = Ground(transform.position);
                 Vector3 aim = AttackAxis(center);
                 yield return TurnRex(aim, .29f);
-                Warn(i == 0 ? "화석 야수 부채꼴 깨물기" : "화석 야수 재조준 깨물기");
+                Warn(i == 0 ? "부채꼴 깨물기" : "재조준 깨물기");
                 Pool.Sector(center, aim, .15f, 15.2f, 55, .88f, 28, attack);
                 yield return new WaitForSeconds(.51f);
                 SetExpansionClip("TRex_Attack", false, 1.14f);
@@ -446,10 +420,10 @@ namespace FPSGame
 
         IEnumerator RexTailSweep(Vector3 center, Vector3 axis, int attack, bool enraged)
         {
-            Warn("화석 야수 꼬리 휩쓸기 준비");
+            Warn("꼬리 휩쓸기 준비");
             Vector3 rear = Quaternion.AngleAxis(31, Vector3.up) * axis;
             yield return TurnRex(-rear, .67f);
-            Warn("화석 야수 꼬리 휩쓸기");
+            Warn("꼬리 휩쓸기");
             Pool.Sector(center, rear, 3.1f, 17.5f, 70, .98f, enraged ? 29 : 25, attack);
             yield return new WaitForSeconds(.62f);
             SetExpansionClip("TRex_Attack", false, .84f);
@@ -471,7 +445,7 @@ namespace FPSGame
 
         IEnumerator RexCharge(Vector3 start, Vector3 axis, int attack)
         {
-            Warn("화석 야수 돌진");
+            Warn("돌진");
             float distance = Mathf.Clamp(DistanceToPlayer + 6, 14, PhaseTwo ? 39 : 33);
             Vector3 end = start + axis * distance;
             Vector3 local = Quaternion.Inverse(Encounter.facing) * (end - Encounter.transform.position);
@@ -511,7 +485,7 @@ namespace FPSGame
             CounterOpen = true;
             SetExpansionClip(RexIdle, true, .65f);
             Pool.Flash(end + Vector3.up * 1.5f, 3.7f);
-            yield return new WaitForSeconds(1.92f);
+            yield return new WaitForSeconds(Mathf.Max(1.15f, 1.92f * recoveryScale));
             CounterOpen = false;
             customArmor = .83f;
         }
