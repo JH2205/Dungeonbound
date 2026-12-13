@@ -32,7 +32,7 @@ namespace FPSGame
             audioSource.minDistance = 5;
             audioSource.maxDistance = 48;
             audioSource.dopplerLevel = 0;
-            audioSource.PlayOneShot(cue, .68f);
+            audioSource.PlayOneShot(cue, .68f * RogueOptions.Effects);
             StartCoroutine(Ignite());
         }
 

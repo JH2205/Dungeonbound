@@ -9,7 +9,7 @@ namespace FPSGame
         Armor, StoneHit, BonesFall, Hurt, Hit, WeakHit, SnipeWarning, BossAim, BossCharge, BossFuse, BossWave, BossBlast, BossLob,
         BossPhase, BossIntro, Gate, Chest, Supply, Gold, Upgrade, Relic, RoomClear, MenuOpen, MenuClose, Denied, Defeat,
         Result, PortalTransit, PortalHum, HubLoop, DungeonLoop, BossLoop,
-        FinalBossLoop, EnemyArrival, PortalOpened, BossFall
+        FinalBossLoop, EnemyArrival, PortalOpened, BossFall, DesertLoop, JungleLoop, QuarryLoop
     }
 
     public enum DungeonSoundscape { Hub, Dungeon, Boss, Silent }
@@ -24,16 +24,21 @@ namespace FPSGame
             "armor", "stone_hit", "bones_fall", "hurt", "hit", "weak_hit", "snipe_warning", "boss_aim", "boss_charge", "boss_fuse",
             "boss_wave", "boss_blast", "boss_lob", "boss_phase", "boss_intro", "gate", "chest", "supply", "gold", "upgrade", "relic",
             "room_clear", "menu_open", "menu_close", "denied", "defeat", "result", "portal_transit", "portal_hum",
-            "hub_loop", "dungeon_loop", "boss_loop", "final_boss_loop", "enemy_arrival", "portal_opened", "boss_fall"
+            "hub_loop", "dungeon_loop", "boss_loop", "final_boss_loop", "enemy_arrival", "portal_opened", "boss_fall",
+            "desert_loop", "jungle_loop", "quarry_loop"
         };
         readonly Dictionary<string, AudioClip> clips = new Dictionary<string, AudioClip>();
         readonly AudioSource[] world = new AudioSource[WorldVoices];
         readonly AudioSource[] music = new AudioSource[2];
         readonly double[] busyUntil = new double[WorldVoices];
+        readonly float[] worldVolume = new float[WorldVoices];
+        readonly List<(AudioSource source, float volume)> effectLoops = new();
+        float lastEffectsVolume = -1;
         AudioSource local;
         RogueliteGame game;
         AudioSource entranceHum;
         int musicIndex;
+        DungeonSound? selectedTrack;
         float lastNearHurt = float.NegativeInfinity, lastStoneHit = float.NegativeInfinity;
         public static DungeonAudio Current => RogueliteGame.Instance?.Sound;
         public DungeonSoundscape Soundscape { get; private set; } = DungeonSoundscape.Silent;
@@ -65,6 +70,14 @@ namespace FPSGame
 
         void LateUpdate()
         {
+            if (lastEffectsVolume != RogueOptions.Effects)
+            {
+                lastEffectsVolume = RogueOptions.Effects;
+                local.volume = lastEffectsVolume;
+                for (int i = 0; i < world.Length; i++) world[i].volume = worldVolume[i] * lastEffectsVolume;
+                effectLoops.RemoveAll(loop => loop.source == null);
+                foreach (var loop in effectLoops) loop.source.volume = loop.volume * lastEffectsVolume;
+            }
             if (entranceHum != null)
             {
                 bool inHub = game.State == ExpeditionState.Hub;
@@ -77,21 +90,29 @@ namespace FPSGame
             DungeonSoundscape next = game.State == ExpeditionState.Hub ? DungeonSoundscape.Hub
                 : game.State == ExpeditionState.Dead || (encounter != null && encounter.State == BossEncounterState.Victory)
                     ? DungeonSoundscape.Silent : boss ? DungeonSoundscape.Boss : DungeonSoundscape.Dungeon;
-            if (next != Soundscape)
+            Soundscape = next;
+            DungeonSound? track = next switch
             {
-                Soundscape = next;
-                if (next != DungeonSoundscape.Silent)
+                DungeonSoundscape.Hub => DungeonSound.HubLoop,
+                DungeonSoundscape.Dungeon => DungeonLayout.RegionAtDepth(game.Depth) switch
+                {
+                    DungeonRegion.Desert => DungeonSound.DesertLoop,
+                    DungeonRegion.Jungle => DungeonSound.JungleLoop,
+                    DungeonRegion.Ash => DungeonSound.QuarryLoop,
+                    _ => DungeonSound.DungeonLoop
+                },
+                DungeonSoundscape.Boss => game.Depth == DungeonLayout.MaxDepth ? DungeonSound.FinalBossLoop : DungeonSound.BossLoop,
+                _ => null
+            };
+            if (track != selectedTrack)
+            {
+                selectedTrack = track;
+                if (track.HasValue)
                 {
                     musicIndex = 1 - musicIndex;
                     var source = music[musicIndex];
-                    var track = next switch
-                    {
-                        DungeonSoundscape.Hub => DungeonSound.HubLoop,
-                        DungeonSoundscape.Dungeon => DungeonSound.DungeonLoop,
-                        _ => game.Depth == DungeonLayout.MaxDepth ? DungeonSound.FinalBossLoop : DungeonSound.BossLoop
-                    };
                     source.Stop();
-                    source.clip = Clip(track);
+                    source.clip = Clip(track.Value);
                     source.volume = 0;
                     if (source.clip != null) source.Play();
                 }
@@ -107,9 +128,9 @@ namespace FPSGame
             for (int i = 0; i < music.Length; i++)
             {
                 var source = music[i];
-                float target = i == musicIndex ? volume * ducking : 0;
+                float target = i == musicIndex ? volume * ducking * RogueOptions.Music : 0;
                 source.volume = Mathf.MoveTowards(source.volume, target, Time.unscaledDeltaTime * .31f);
-                if (target == 0 && source.volume <= 0 && source.isPlaying) source.Stop();
+                if ((i != musicIndex || !selectedTrack.HasValue) && source.volume <= 0 && source.isPlaying) source.Stop();
             }
         }
 
@@ -139,7 +160,8 @@ namespace FPSGame
             source.clip = clip;
             source.transform.position = position;
             source.maxDistance = range;
-            source.volume = volume;
+            worldVolume[slot] = volume;
+            source.volume = volume * RogueOptions.Effects;
             source.pitch = pitch;
             source.priority = priority;
             busyUntil[slot] = now + clip.length / pitch;
@@ -166,7 +188,9 @@ namespace FPSGame
             source.transform.localPosition = Vector3.up * 2;
             source.maxDistance = range;
             source.clip = clip;
-            source.volume = volume;
+            effectLoops.RemoveAll(loop => loop.source == null);
+            effectLoops.Add((source, volume));
+            source.volume = volume * RogueOptions.Effects;
             source.loop = true;
             source.Play();
             return source;

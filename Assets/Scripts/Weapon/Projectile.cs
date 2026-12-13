@@ -149,7 +149,7 @@ namespace FPSGame
             if (isPlayerBullet)
             {
                 IDamageable enemy = target;
-                if (enemy is EnemyAI guard && guard.BlocksShot(other, point - direction))
+                if (DamageTargets.IsProtected(enemy) || (enemy is EnemyAI guard && guard.BlocksShot(other, point - direction)))
                 {
                     sound?.EnemyImpact(point, false, true);
                 }
@@ -170,7 +170,7 @@ namespace FPSGame
                 PlayerController player = other.GetComponentInParent<PlayerController>();
                 if (player != null)
                 {
-                    player.TakeDamage(damage);
+                    player.TakeDamage(damage, owner != null ? owner.position : point - direction * 2);
                 }
             }
 

@@ -65,9 +65,9 @@ public partial class AdvancedDungeonTestRunner
                     && room.Residents.Any(enemy => enemy.role == EnemyRole.Flanker && enemy.Anchor.y < 1),
                     "The canopy combines an elevated lookout and a ground ambush");
             if (region == DungeonRegion.Ash)
-                Check(room.Residents.Any(enemy => enemy.role == EnemyRole.Rifleman && enemy.BurstSize == 3)
+                Check(room.Residents.Any(enemy => enemy.AttackStyle == EnemyAttackStyle.Gunner && enemy.BurstSize == 5)
                     && room.Residents.Any(enemy => enemy.role == EnemyRole.Shield && enemy.transform.Find("Iron Shield") != null),
-                    "The ash battery pairs a three-shot gunner with a shield guard");
+                    "The ash battery pairs a five-shot gunner with a shield guard");
 
             Vector3 inward = Vector3.ProjectOnPlane(room.transform.position - first.transform.position, Vector3.up).normalized;
             Vector3 cameraPoint = first.transform.position + inward * 4.5f + Vector3.Cross(Vector3.up, inward) * 1.5f;
@@ -125,6 +125,8 @@ public partial class AdvancedDungeonTestRunner
                     $"{region} uses the right sky exposure and lighting");
                 if (region == DungeonRegion.Jungle)
                 {
+                    Check(objects.Count(item => item.name == "Canopy Bypass Cover") == 2,
+                        "The canopy has staggered cover on its separate ground approach");
                     Vector3 deck = objects.First(item => item.name == "Canopy Crossing").position + Vector3.up * .27f;
                     var path = new NavMeshPath();
                     Check(NavMesh.SamplePosition(deck, out var top, .35f, NavMesh.AllAreas) &&
@@ -146,6 +148,8 @@ public partial class AdvancedDungeonTestRunner
                 }
                 if (region == DungeonRegion.Desert)
                 {
+                    Check(objects.Count(item => item.name == "Basin Relay Cover") == 2 && hall.WaveHints?.Length == 3,
+                        "The desert basin has separate cover and cues for all three waves");
                     Check(hall.roomSize.x * hall.roomSize.y > 5000 && hall.WaveCount == 3
                         && Game.rooms.Count(room => room.WaveCount > 1) == 1
                         && Game.rooms.Single(room => room.template == RoomTemplate.DesertRidge).WaveCount == 1,
@@ -156,6 +160,10 @@ public partial class AdvancedDungeonTestRunner
                         "The desert combines repeated sandstone meshes");
                 if (region == DungeonRegion.Ash)
                 {
+                    var bastions = Game.rooms.Where(room => room.template == RoomTemplate.AshBastion);
+                    Check(bastions.All(room => room.GetComponentsInChildren<Transform>().Count(part => part.name == "Regional Walkable Ramp") == 2
+                        && room.GetComponentsInChildren<Transform>().Any(part => part.name == "Battery Side Cover")),
+                        "Each battery has a sheltered second ramp to its firing platform");
                     Check(objects.Where(item => item.name == "RegionSandstone")
                         .SelectMany(item => item.GetComponentsInChildren<MeshRenderer>())
                         .Any(renderer => renderer.enabled && renderer.isPartOfStaticBatch),

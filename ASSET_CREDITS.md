@@ -118,6 +118,9 @@ The music and effect sources below are published under [CC0 1.0 Universal](https
 |---|---|---|
 | Ember Hub | congusbongus, [Cathedral in the forest (ambient loop)](https://opengameart.org/content/cathedral-in-the-forest-ambient-loop) | Leveled the original stereo track and blended the loop seam |
 | Ruins | TAD, [Treasure Hunter](https://opengameart.org/content/treasure-hunter) | Leveled the orchestral exploration track and blended the loop seam |
+| Dry River | yd, [Desert theme](https://opengameart.org/content/desert-theme) | Trimmed the opening and ending silence, matched volume and blended the stereo loop seam |
+| Jungle Temple | Bo Jingles and TAD, [Unexplored Expansion](https://opengameart.org/content/unexplored-expansion) | Matched volume and blended the stereo loop seam |
+| Basalt Quarry | Kistol, [Glutton](https://opengameart.org/content/glutton) | Trimmed the ending fade, matched volume and blended the stereo loop seam |
 | Bosses at depths 1–9 | Juhani Junkala, [Epic Boss Battle (Seamlessly Looping)](https://opengameart.org/content/boss-battle-music) | Leveled the original stereo loop |
 | Depth 10 | skrjablin, [The Final Battle](https://opengameart.org/content/the-final-battle) | Started at the combat section and blended the loop seam |
 | Footsteps, impacts, movement, items and UI | Kenney, [Impact Sounds](https://kenney.nl/assets/impact-sounds), [RPG Audio](https://kenney.nl/assets/rpg-audio) and [Interface Sounds](https://kenney.nl/assets/interface-sounds) | Trimmed and layered stone, body, metal, cloth and interaction sounds |

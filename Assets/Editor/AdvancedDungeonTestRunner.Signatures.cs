@@ -23,7 +23,7 @@ public partial class AdvancedDungeonTestRunner
 
         yield return WaitForRaidPattern(arena.Actor, BossPattern.GhostSoulBind, arena.Pool, 3);
         yield return VerifyFloatingReflections(reflections, "reuse during Soul Bind");
-        arena.Health.TakeDamage(100000);
+        FinishBossForValidation(arena.Health);
         yield return new WaitForSeconds(.18f);
         var original = arena.Actor.GetComponentInChildren<Animation>();
         Check(arena.State == BossEncounterState.Victory && reflections.All(reflection => !reflection.isActiveAndEnabled)

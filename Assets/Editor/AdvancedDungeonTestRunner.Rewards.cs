@@ -39,7 +39,7 @@ public partial class AdvancedDungeonTestRunner
         var boss = Game.generator.Boss;
         boss.BeginIntro();
         boss.CompleteIntro();
-        boss.Health.TakeDamage(100000);
+        FinishBossForValidation(boss.Health);
         deadline = Time.realtimeSinceStartup + 5;
         while (!Game.CanChooseExit && Time.realtimeSinceStartup < deadline) yield return null;
         pistol.currentClip = 4;

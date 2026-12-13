@@ -6,6 +6,17 @@ namespace FPSGame
     public partial class BossBrain
     {
         readonly RaycastHit[] expansionCast = new RaycastHit[16];
+        public bool RexFrenzy { get; private set; }
+
+        internal void EnrageRex()
+        {
+            if (RexFrenzy) return;
+            RexFrenzy = phaseTwoAnnounced = true;
+            TintFossil();
+            rimLight.color = RageGlow;
+            rimLight.intensity = 5.4f;
+            Encounter.Game.Sound.PlayAt(DungeonSound.BossPhase, transform.position, .80f, 76);
+        }
 
         IEnumerator FightExpansion()
         {
@@ -20,6 +31,7 @@ namespace FPSGame
                     Encounter.Game.Sound.PlayAt(DungeonSound.BossPhase, transform.position, .80f, 76);
                     if (Encounter.kind == BossKind.Anglerfish) yield return RaiseFlood();
                 }
+                if (FinalStandDue) { yield return LastStand(); continue; }
                 if (SignatureDue) yield return FightSignature();
                 else switch (Encounter.kind)
                 {
@@ -62,11 +74,23 @@ namespace FPSGame
                     else yield return TwinReposition(8.5f, 7f, .47f);
                 }
                 if (health.Dead) yield break;
-                bool alone = !Encounter.BothTwinsAlive;
+                bool alone = TwinEnraged;
                 bool ranged = alone && (RegularAttackIndex & 1) != 0 ? !whiteTwin : whiteTwin;
                 SetTwinWeapon(ranged);
                 CurrentPattern = BossPattern.None;
-                if (!alone && whiteTwin && SignatureDue) yield return FightSignature();
+                if (alone && !finaleSpent)
+                {
+                    finaleSpent = true;
+                    CurrentPattern = BossPattern.TwinLastStand;
+                    for (int swing = 0; swing < 3; swing++)
+                    {
+                        SetTwinWeapon(ranged);
+                        if (ranged) yield return TwinVolley(true);
+                        else yield return TwinBlade(true);
+                        ranged = !ranged;
+                    }
+                }
+                else if (!alone && whiteTwin && SignatureDue) yield return FightSignature();
                 else if (!alone && (RegularAttackIndex & 1) != 0)
                 {
                     if (ranged) yield return TwinBoltTrap();
@@ -75,7 +99,7 @@ namespace FPSGame
                 else if (ranged) yield return TwinVolley(alone);
                 else yield return TwinBlade(alone);
                 AttacksCompleted++;
-                yield return new WaitForSeconds((alone ? .63f : .42f) * recoveryScale);
+                yield return new WaitForSeconds((alone ? .28f : .42f) * recoveryScale);
                 // 다른 쪽이 사격 예고를 시작할 때까지 이번 공격 구간을 닫는다.
                 Encounter.FinishTwinAttack(whiteTwin);
                 yield return null;
@@ -95,12 +119,15 @@ namespace FPSGame
             float dashDistance = TwinDashClearance(start, axis, distance);
             Vector3 end = start + axis * dashDistance;
             int attack = Pool.NextAttack();
-            Pool.Strip((start + end) * .5f, axis, Vector3.Distance(start, end) * .5f + 1.8f, 1.4f, .81f, 20, attack);
-            yield return new WaitForSeconds(.53f);
-            SetExpansionClip("1H_Melee_Attack_Slice_Horizontal", false, 1.25f);
-            yield return TwinDash(axis, dashDistance, .28f);
-            if (alone) Pool.Sector(Ground(transform.position), axis, .2f, 5.2f, 58, .57f, 19, attack);
-            yield return new WaitForSeconds(alone ? .62f : .25f);
+            float warning = alone ? .73f : .81f;
+            float windup = alone ? .50f : .53f;
+            Pool.Strip((start + end) * .5f, axis, Vector3.Distance(start, end) * .5f + 1.8f, alone ? 1.65f : 1.4f,
+                warning, alone ? 27 : 20, attack);
+            yield return new WaitForSeconds(windup);
+            SetExpansionClip("1H_Melee_Attack_Slice_Horizontal", false, alone ? 1.48f : 1.25f);
+            yield return TwinDash(axis, dashDistance, warning - windup);
+            if (alone) Pool.Sector(Ground(transform.position), AttackAxis(Ground(transform.position)), .2f, 6.3f, 58, .56f, 25, attack);
+            yield return new WaitForSeconds(alone ? .60f : .25f);
             SetExpansionClip(RogueIdle, true);
         }
 
@@ -112,9 +139,10 @@ namespace FPSGame
             Vector3 aim = Player.AimPoint;
             sight.startColor = sight.endColor = whiteTwin ? Ivory : Crimson;
             sight.enabled = true;
-            for (float t = 0; t < .91f; t += Time.deltaTime)
+            float aimTime = alone ? .73f : .91f;
+            for (float t = 0; t < aimTime; t += Time.deltaTime)
             {
-                if (t < .57f) aim = Player.AimPoint;
+                if (t < aimTime - .34f) aim = Player.AimPoint;
                 Face(aim);
                 sight.SetPosition(0, TwinBoltOrigin);
                 sight.SetPosition(1, aim);
@@ -123,18 +151,18 @@ namespace FPSGame
             sight.enabled = false;
             SetExpansionClip("1H_Ranged_Shoot", false, 1.18f);
             int attack = Pool.NextAttack();
-            Pool.SetDamageBudget(attack, alone ? 20 : 15);
+            Pool.SetDamageBudget(attack, alone ? 27 : 15);
             Vector3 origin = TwinBoltOrigin;
             Vector3 bolt = (aim - origin).normalized;
             int count = alone ? 5 : 3;
             for (int i = 0; i < count; i++)
             {
                 float yaw = (i - (count - 1) * .5f) * 5.1f;
-                Pool.Shoot(origin, Quaternion.Euler(0, yaw, 0) * bolt, 31, 13, attack);
+                Pool.Shoot(origin, Quaternion.Euler(0, yaw, 0) * bolt, alone ? 39 : 31, alone ? 17 : 13, attack);
                 ShotsFired++;
             }
             Encounter.Game.Sound.PlayAt(DungeonSound.BossAim, origin, .66f, 70, 1.16f, 67);
-            yield return new WaitForSeconds(.46f);
+            yield return new WaitForSeconds(alone ? .31f : .46f);
             SetExpansionClip(RogueIdle, true);
         }
 
@@ -337,7 +365,7 @@ namespace FPSGame
         IEnumerator RexAttack()
         {
             CurrentPattern = BossPattern.None;
-            bool enraged = PhaseTwo;
+            bool enraged = RexFrenzy;
             int attack = Pool.NextAttack();
             Vector3 start = Ground(transform.position);
             Vector3 axis = AttackAxis(start);
@@ -372,7 +400,7 @@ namespace FPSGame
                     break;
             }
             SetExpansionClip(RexIdle, true);
-            yield return new WaitForSeconds(.82f * recoveryScale);
+            yield return new WaitForSeconds((RexFrenzy ? .60f : .82f) * recoveryScale);
         }
 
         IEnumerator RexStomp(Vector3 center, int attack, bool enraged)
@@ -446,7 +474,8 @@ namespace FPSGame
         IEnumerator RexCharge(Vector3 start, Vector3 axis, int attack)
         {
             Warn("돌진");
-            float distance = Mathf.Clamp(DistanceToPlayer + 6, 14, PhaseTwo ? 39 : 33);
+            bool enraged = RexFrenzy;
+            float distance = Mathf.Clamp(DistanceToPlayer + 6, 14, enraged ? 39 : 33);
             Vector3 end = start + axis * distance;
             Vector3 local = Quaternion.Inverse(Encounter.facing) * (end - Encounter.transform.position);
             if (Mathf.Max(Mathf.Abs(local.x), Mathf.Abs(local.z)) > 41)
@@ -473,12 +502,15 @@ namespace FPSGame
                 length = along;
             }
             end = start + axis * Mathf.Max(0, length - (struck == null ? 0 : 2.6f));
-            Pool.Strip((start + end) * .5f, axis, Vector3.Distance(start, end) * .5f + 3.3f, 4.25f, 1.47f, 32, attack);
+            float windup = enraged ? .72f : .76f;
+            float dashDuration = enraged ? .57f : .71f;
+            Pool.Strip((start + end) * .5f, axis, Vector3.Distance(start, end) * .5f + 3.3f, 4.25f, windup + dashDuration,
+                enraged ? 36 : 32, attack);
             Encounter.Game.Sound.PlayAt(DungeonSound.BossCharge, start, .85f, 92, .67f, 87);
             SetExpansionClip("TRex_Attack", false, .75f);
-            yield return new WaitForSeconds(.76f);
-            SetExpansionClip("TRex_Run", true, 1.16f);
-            yield return MoveExpansion(end, .71f, 0);
+            yield return new WaitForSeconds(windup);
+            SetExpansionClip("TRex_Run", true, enraged ? 1.34f : 1.16f);
+            yield return MoveExpansion(end, dashDuration, 0);
             if (struck == null) yield break;
             struck.Collapse(Encounter.Game.Sound);
             customArmor = 1;

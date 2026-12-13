@@ -20,14 +20,20 @@ namespace FPSGame
         public NavMeshSurface Surface { get; private set; }
         public GameObject World { get; private set; }
         public bool NavigationVerified { get; private set; }
+        public int RouteFork { get; private set; }
+        public int SupplyRoute { get; private set; }
+        public int TreasureRoute { get; private set; }
+        public int TreasureDestination { get; private set; }
         public GameObject PrefabFor(EnemyRole role) => role == EnemyRole.Sniper ? palette.sniper : role == EnemyRole.Skirmisher ? palette.skirmisher : role == EnemyRole.Flanker ? palette.flanker : palette.rifleman;
         int expeditionDepth;
         RuinsVisibility ruinsVisibility;
+        Material routeSignFont;
 
         public void Generate(int seed, int depth = 1, BossKind? testBoss = null)
         {
             Clear();
             Layout = DungeonLayout.Create(seed, depth, testBoss);
+            PlanRouteRewards();
             if (Region == DungeonRegion.Ruins) ruinsVisibility = new RuinsVisibility(Layout.nodes.Length);
             PreloadRegionalEnemies();
             expeditionDepth = depth;
@@ -92,6 +98,19 @@ namespace FPSGame
         }
 
         public Vector3 Center(DungeonNode node) => origin + (node.worldOverride ? new Vector3(node.worldCenter.x, 0, node.worldCenter.y) : new Vector3(node.cell.x * Layout.CellSpacing, 0, node.cell.y * Layout.CellSpacing));
+        void PlanRouteRewards()
+        {
+            var graph = Layout.nodes.Select(node => node.neighbors).ToArray();
+            TreasureDestination = Array.FindIndex(Layout.nodes, node => node.template == RoomTemplate.Treasury);
+            int ante = Array.FindIndex(Layout.nodes, node => node.template == RoomTemplate.Antechamber);
+            var towardTreasure = DungeonLayout.Route(graph, 0, TreasureDestination);
+            var towardBoss = DungeonLayout.Route(graph, 0, ante);
+            int split = 0;
+            while (split < towardTreasure.Length && split < towardBoss.Length && towardTreasure[split] == towardBoss[split]) split++;
+            RouteFork = split > 0 ? towardBoss[split - 1] : -1;
+            SupplyRoute = split < towardBoss.Length ? towardBoss[split] : -1;
+            TreasureRoute = split < towardTreasure.Length ? towardTreasure[split] : -1;
+        }
         public void ValidateDoorApproaches()
         {
             // 문 안쪽 6m는 넓게 비워 경사로나 엄폐물을 돌아서 입장하지 않게 함
@@ -324,14 +343,25 @@ namespace FPSGame
 
         void Ramp(Vector3 midpoint, float height, float run, float width, Transform parent)
         {
-            float angle = Mathf.Atan2(height, run) * Mathf.Rad2Deg;
-            var ramp = Cube("Walkable Ramp", midpoint + Vector3.up * (height / 2 - .15f * Mathf.Cos(angle * Mathf.Deg2Rad)), new Vector3(width, .3f, Mathf.Sqrt(run * run + height * height)), palette.stone, parent);
-            ramp.transform.rotation = Quaternion.Euler(-angle, 0, 0);
+            var ramp = WalkableRamp("Walkable Ramp", midpoint, height, run, width, Quaternion.identity, parent);
             for (int side = -1; side <= 1; side += 2)
             {
                 var rail = Cube("Ramp Rail", midpoint + new Vector3(side * (width / 2 + .1f), height / 2 + .4f, 0), new Vector3(.15f, .8f, Mathf.Sqrt(run * run + height * height)), palette.iron, parent);
                 rail.transform.rotation = ramp.transform.rotation;
             }
+        }
+
+        GameObject WalkableRamp(string name, Vector3 footMidpoint, float height, float run, float width, Quaternion heading, Transform parent)
+        {
+            const float thickness = .3f;
+            float angle = Mathf.Atan2(height, run) * Mathf.Rad2Deg;
+            var rotation = heading * Quaternion.Euler(-angle, 0, 0);
+            Vector3 surfaceMidpoint = footMidpoint + Vector3.up * (height * .5f);
+            // 상판 끝이 지정한 바닥과 발코니 높이에 정확히 닿도록 회전축 기준으로 두께를 뺀다.
+            var ramp = Cube(name, surfaceMidpoint - rotation * Vector3.up * (thickness * .5f),
+                new Vector3(width, thickness, Mathf.Sqrt(run * run + height * height)), palette.stone, parent);
+            ramp.transform.rotation = rotation;
+            return ramp;
         }
 
         void Boundary(Vector3 c, Vector2 size, float height, Vector3 direction, bool port, bool bossDoor,
@@ -397,7 +427,37 @@ namespace FPSGame
                 Torch(center + side * sign * corridorWidth / 2 + Vector3.up * 2.5f, -side * sign, root.transform);
             }
             if (bossLink) DressBossApproach(from, to, direction, root.transform);
+            if (a.index == RouteFork) MarkRoute(b.index, from, direction);
+            else if (b.index == RouteFork) MarkRoute(a.index, to, -direction);
             ruinsVisibility?.Corridor(a.index, b.index, root.transform, from, to, direction, corridorWidth, corridorHeight);
+        }
+
+        void MarkRoute(int next, Vector3 door, Vector3 direction)
+        {
+            if (SupplyRoute < 0 || TreasureRoute < 0 || (next != SupplyRoute && next != TreasureRoute)) return;
+            bool supply = next == SupplyRoute;
+            var fork = Rooms[RouteFork];
+            var rotation = Quaternion.LookRotation(direction);
+            float setback = fork.template is RoomTemplate.DesertBasin or RoomTemplate.AshPass ? 1.65f : .51f;
+            Vector3 mount = door + rotation * Vector3.right * 4.75f - direction * setback + Vector3.up * 2.37f;
+            var frame = Marker("Route Sign", mount, fork.transform);
+            frame.rotation = rotation;
+            var board = Cube("Route Sign Backplate", mount, new Vector3(3.38f, .72f, .13f), palette.iron, frame, false);
+            board.transform.rotation = rotation;
+            var text = Sign(supply ? "보급 경로" : Rooms[TreasureDestination].EliteReward ? "정예 보상" : "유물 보상",
+                mount - direction * .078f, frame);
+            text.name = supply ? "Resupply Route Sign" : "Treasure Route Sign";
+            text.transform.rotation = rotation;
+            text.fontSize = 3.2f;
+            text.color = supply ? new Color(.52f, 1, .78f) : new Color(1, .80f, .44f);
+            text.rectTransform.sizeDelta = new Vector2(3.2f, .68f);
+            text.textWrappingMode = TextWrappingModes.NoWrap;
+            if (routeSignFont == null)
+            {
+                routeSignFont = new Material(text.fontSharedMaterial) { name = "One-sided route lettering" };
+                routeSignFont.SetFloat("_CullMode", (float)UnityEngine.Rendering.CullMode.Back);
+            }
+            text.fontSharedMaterial = routeSignFont;
         }
 
         GameObject Gate(Vector3 p, bool horizontal, Transform parent, float width = 6, float height = 4.5f)

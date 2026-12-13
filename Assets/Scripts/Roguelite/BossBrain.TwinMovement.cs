@@ -36,6 +36,7 @@ namespace FPSGame
 
         IEnumerator TwinReposition(float ideal, float speed, float duration)
         {
+            if (TwinEnraged) speed *= 1.22f;
             float angle = Mathf.Abs(ideal - DistanceToPlayer) < 2 ? 30 : 15;
             bool moving = MoveAroundPlayer(ideal, angle * twinFlank, speed, false);
             if (!moving)

@@ -6,6 +6,86 @@ using UnityEngine.InputSystem;
 
 public partial class AdvancedDungeonTestRunner
 {
+    IEnumerator TestRampTraversalAndSigns()
+    {
+        foreach (var (depth, template, rampName) in new[]
+        {
+            (1, RoomTemplate.Gallery, "Walkable Ramp"),
+            (4, RoomTemplate.DesertRidge, "Regional Walkable Ramp"),
+            (7, RoomTemplate.JungleBridge, "Regional Walkable Ramp"),
+            (9, RoomTemplate.AshBastion, "Regional Walkable Ramp")
+        })
+        {
+            Game.DepthOverride = depth;
+            Game.SeedOverride = 101;
+            Game.BeginExpedition();
+            yield return WaitGenerated();
+            Check(Game.IsPlaying && Game.generator.NavigationVerified, $"Depth {depth} generates its traversable ramps");
+            var room = Game.rooms.First(candidate => candidate.template == template);
+            var ramps = room.transform.GetComponentsInChildren<Transform>().Where(part => part.name == rampName).ToArray();
+            foreach (var ramp in ramps) yield return WalkRamp(ramp, template.ToString());
+            if (depth == 4)
+            {
+                var signs = Game.rooms[Game.generator.RouteFork].GetComponentsInChildren<TMPro.TextMeshPro>()
+                    .Where(sign => sign.name is "Resupply Route Sign" or "Treasure Route Sign").ToArray();
+                Check(signs.Length == 2 && signs.All(sign => sign.fontSharedMaterial.GetFloat("_CullMode") == (float)UnityEngine.Rendering.CullMode.Back
+                    && sign.transform.parent.Find("Route Sign Backplate") != null && sign.transform.localPosition.z < -.065f)
+                    && signs[0].fontSharedMaterial == signs[1].fontSharedMaterial,
+                    "Fork signs use a physical backplate and share a front-only text material");
+                var sign = signs[0].transform;
+                Vector3 front = sign.position - sign.forward * 4.1f - sign.right * .75f;
+                Move(new Vector3(front.x, .06f, front.z), Quaternion.LookRotation(sign.position - front).eulerAngles.y);
+                foreach (var enemy in AllEnemies) enemy.enabled = false;
+                yield return new WaitForFixedUpdate();
+                Capture("route-sign-front", 1215, 680);
+                Vector3 back = sign.position + sign.forward * 5 - sign.right * 4.75f;
+                float yaw = Quaternion.LookRotation(Vector3.ProjectOnPlane(sign.position - back, Vector3.up)).eulerAngles.y;
+                Move(new Vector3(back.x, .06f, back.z), yaw);
+                yield return new WaitForFixedUpdate();
+                Capture("route-sign-back", 1215, 680);
+            }
+            Game.ReturnToHub();
+        }
+    }
+
+    IEnumerator WalkRamp(Transform ramp, string roomName)
+    {
+        var player = Game.player;
+        var body = player.GetComponent<Rigidbody>();
+        var capsule = player.GetComponent<CapsuleCollider>();
+        Vector3 center = ramp.position + ramp.up * (ramp.localScale.y * .5f);
+        Vector3 low = center - ramp.forward * (ramp.localScale.z * .5f);
+        Vector3 top = center + ramp.forward * (ramp.localScale.z * .5f);
+        Vector3 direction = Vector3.ProjectOnPlane(top - low, Vector3.up).normalized;
+        float run = Vector3.Dot(top - low, direction);
+
+        foreach (bool uphill in new[] { true, false })
+        {
+            Vector3 from = uphill ? low - direction * .9f : top + direction * 1.05f;
+            Vector3 travel = uphill ? direction : -direction;
+            Move(from + Vector3.up * .06f, Quaternion.LookRotation(travel).eulerAngles.y);
+            yield return new WaitForSecondsRealtime(.16f);
+            foreach (var enemy in AllEnemies) enemy.enabled = false;
+            Keys(Key.W, Key.LeftShift);
+            float timeout = Time.time + 3;
+            float greatestGap = 0, edgeRise = 0;
+            float along = Vector3.Dot(body.position - low, direction);
+            while (Time.time < timeout && (uphill ? along < run + .85f : along > -.75f))
+            {
+                yield return new WaitForFixedUpdate();
+                along = Vector3.Dot(body.position - low, direction);
+                float expected = Mathf.Lerp(low.y, top.y, Mathf.Clamp01(along / run));
+                if (along >= 0 && along <= run + .85f)
+                    greatestGap = Mathf.Max(greatestGap, capsule.bounds.min.y - expected);
+                if (uphill && along > run + .25f) edgeRise = Mathf.Max(edgeRise, body.linearVelocity.y);
+            }
+            Keys();
+            bool crossed = uphill ? along >= run + .85f : along <= -.75f;
+            Check(crossed && greatestGap < .19f && edgeRise < .7f,
+                $"{roomName} {(uphill ? "uphill" : "downhill")} stays attached to the ramp (gap {greatestGap:F3} m, edge rise {edgeRise:F3} m/s, travel {along:F2}/{run:F2})");
+        }
+    }
+
     IEnumerator TestExpeditionArrivalRooms()
     {
         foreach (var (depth, previousRooms) in new[] { (1, 8), (4, 6), (7, 10), (10, 8) })
@@ -90,7 +170,7 @@ public partial class AdvancedDungeonTestRunner
         var boss = Game.generator.Boss;
         boss.BeginIntro();
         boss.CompleteIntro();
-        boss.Health.TakeDamage(100000);
+        FinishBossForValidation(boss.Health);
         float limit = Time.realtimeSinceStartup + 8;
         while (!Game.CanChooseExit && Time.realtimeSinceStartup < limit) yield return null;
         Check(Game.CanChooseExit, "Defeating the boss opens the normal next-depth portal");

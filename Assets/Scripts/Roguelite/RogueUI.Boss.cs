@@ -10,19 +10,26 @@ namespace FPSGame
         Image cinemaFade;
         Slider bossHP, crimsonHP, ivoryHP;
         RectTransform twinMeters;
-        TextMeshProUGUI bossTitle, cinemaName;
+        TextMeshProUGUI bossTitle, bossImmunity, cinemaName;
         GameObject[] regularHUD;
         bool regularHudVisible = true;
         void BuildBossHUD(RectTransform root)
         {
             var list = new System.Collections.Generic.List<GameObject>();
-            foreach (Transform child in root) if (child != panel.parent) list.Add(child.gameObject);
+            foreach (Transform child in root)
+                if (child != panel.parent && child != runGoldPlate && child != roomBanner && child != prompt.transform.parent && child != toast.transform.parent)
+                    list.Add(child.gameObject);
             regularHUD = list.ToArray();
             bossHUD = Plate(root, new Vector2(0, -25), new Vector2(590, 59), new Vector2(.5f, 1), new Color(.045f, .052f, .071f, .87f),
                 new Color(.70f, .54f, .41f, .72f));
             bossHUD.name = "Boss HUD";
-            bossTitle = Label(bossHUD, "", new Vector2(0, -4), new Vector2(580, 28), 22, new Vector2(.5f, 1), TextAlignmentOptions.Center);
+            bossTitle = Label(bossHUD, "", new Vector2(0, -2), new Vector2(580, 31), 26, new Vector2(.5f, 1), TextAlignmentOptions.Center);
+            bossTitle.name = "Boss Name";
             bossTitle.fontStyle = FontStyles.Bold;
+            bossImmunity = Label(bossHUD, "무적", new Vector2(237, -4), new Vector2(70, 27), 20, new Vector2(.5f, 1), TextAlignmentOptions.Right);
+            bossImmunity.name = "Boss Immunity";
+            bossImmunity.color = new Color(.72f, .85f, 1);
+            bossImmunity.gameObject.SetActive(false);
             bossHP = BossMeter(bossHUD, 0, 540, new Color(.8f, .15f, .15f));
             twinMeters = Box(bossHUD, Vector2.zero, new Vector2(590, 59), new Vector2(.5f, 1), Color.clear);
             crimsonHP = BossMeter(twinMeters, -136, 262, BossBrain.Crimson);
@@ -33,7 +40,7 @@ namespace FPSGame
             Box(cinemaRoot, Vector2.zero, new Vector2(1800, 95), new Vector2(.5f,1), Color.black);
             Box(cinemaRoot, Vector2.zero, new Vector2(1800, 120), new Vector2(.5f,0), Color.black);
             cinemaName = Label(cinemaRoot, "", new Vector2(0, 125), new Vector2(1200, 75), 48, new Vector2(.5f,0), TextAlignmentOptions.Center); cinemaName.color = gold;
-            Label(cinemaRoot, "SPACE 길게 눌러 건너뛰기   ·   ESC 일시 정지", new Vector2(0, 34), new Vector2(1000, 35), 18, new Vector2(.5f,0), TextAlignmentOptions.Center);
+            Label(cinemaRoot, "SPACE 길게 눌러 건너뛰기   ·   ESC 일시 정지", new Vector2(0, 34), new Vector2(1000, 35), 22, new Vector2(.5f,0), TextAlignmentOptions.Center);
             var skipBar = Box(cinemaRoot, new Vector2(0, 24), new Vector2(260, 3), new Vector2(.5f, 0), new Color(.2f, .24f, .29f, .9f));
             cinemaSkipFill = Box(skipBar, Vector2.zero, Vector2.zero, Vector2.zero, gold);
             cinemaSkipFill.anchorMin = Vector2.zero;
@@ -61,6 +68,8 @@ namespace FPSGame
             if (regularHUD == null || regularHudVisible == visible) return;
             regularHudVisible = visible;
             foreach (var item in regularHUD) if (item != null) item.SetActive(visible);
+            RefreshRunGold();
+            RefreshRoomBannerVisibility();
             UpdatePrompt(prompt.text);
             RefreshNotice();
         }
@@ -95,8 +104,9 @@ namespace FPSGame
                     ivoryHP.value = ivory.Current / ivory.Maximum;
                 }
                 else bossHP.value = health;
-                bool secondPhase = twins ? encounter.Health.Dead || encounter.SecondaryActor.health.Dead : encounter.Actor.PhaseTwo;
-                bossTitle.text = encounter.BossName + (secondPhase ? "  ·  2단계" : "");
+                if (bossTitle.text != encounter.BossName) bossTitle.text = encounter.BossName;
+                bool immune = encounter.Actor.FinalStandInvulnerable;
+                if (bossImmunity.gameObject.activeSelf != immune) bossImmunity.gameObject.SetActive(immune);
             }
         }
     }

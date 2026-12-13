@@ -9,6 +9,75 @@ using UnityEngine.UI;
 
 public partial class AdvancedDungeonTestRunner
 {
+    IEnumerator TestEnemyAttackCadence()
+    {
+        Game.DepthOverride = 4;
+        Game.SeedOverride = 101;
+        Game.BeginExpedition();
+        yield return WaitGenerated();
+        var arena = Game.rooms.First(candidate => candidate.template == RoomTemplate.DesertBasin);
+        var links = Game.generator.Layout.nodes.Select(node => node.neighbors).ToArray();
+        foreach (int step in DungeonLayout.Route(links, 0, arena.roomIndex))
+        {
+            yield return Enter(step);
+            if (step != arena.roomIndex) yield return ClearTestRoom(Game.rooms[step]);
+        }
+
+        var gunner = arena.Residents.Single(enemy => enemy.AttackStyle == EnemyAttackStyle.Gunner);
+        var grenadier = arena.Residents.Single(enemy => enemy.AttackStyle == EnemyAttackStyle.Grenadier);
+        var regular = arena.Residents.First(enemy => enemy.AttackStyle == EnemyAttackStyle.Standard && enemy.role == EnemyRole.Rifleman);
+        Vector3 center = arena.transform.position + Vector3.up * .06f;
+        Game.player.maxHealth = 350;
+        Move(center);
+        StageEnemy(gunner, center + new Vector3(0, 0, -10), center);
+        StageEnemy(grenadier, center + new Vector3(9, 0, 0), center);
+        StageEnemy(regular, center + new Vector3(-9, 0, 0), center);
+
+        int rounds = gunner.ShotsFired;
+        float firstShot = -1, fifthShot = -1, lastShot = -1;
+        bool signalled = false, resolved = false, sharedSpecial = false;
+        float deadline = Time.time + 14;
+        while (Time.time < deadline && (!resolved || fifthShot < 0 || Time.time < fifthShot + 1))
+        {
+            if (gunner.ShotsFired > rounds)
+            {
+                if (firstShot < 0) firstShot = Time.time;
+                lastShot = Time.time;
+                rounds = gunner.ShotsFired;
+                if (rounds == 5) fifthShot = Time.time;
+                sharedSpecial |= grenadier.IsTelegraphing;
+            }
+            if (grenadier.IsTelegraphing)
+            {
+                sharedSpecial |= arena.ActiveAttackCount != 1;
+                if (!signalled)
+                {
+                    var marker = grenadier.transform.Find("Grenadier Blast Warning")?.GetComponent<LineRenderer>();
+                    Check(marker != null && marker.enabled && marker.loop, "The grenadier draws a ground warning before damage");
+                    signalled = true;
+                }
+            }
+            else if (signalled) resolved = true;
+            yield return null;
+        }
+        Check(resolved && Game.player.currentHealth < Game.player.maxHealth, "A live grenadier warns and resolves its blast while the other soldiers fight");
+        Check(!sharedSpecial, "The grenadier's warning and blast never overlap another attack in the same room");
+        Check(firstShot >= 0 && fifthShot > firstShot && fifthShot - firstShot is >= .55f and < 1.3f && lastShot <= fifthShot,
+            "A real machine gun burst fires five quick rounds and then pauses");
+        Game.ReturnToHub();
+    }
+
+    void StageEnemy(EnemyAI enemy, Vector3 position, Vector3 target)
+    {
+        Check(NavMesh.SamplePosition(position, out var ground, 2, NavMesh.AllAreas), "The enemy attack probe has a clear NavMesh position");
+        var agent = enemy.GetComponent<NavMeshAgent>();
+        agent.Warp(ground.position);
+        enemy.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(target - ground.position, Vector3.up));
+        enemy.enabled = true;
+        Physics.SyncTransforms();
+        enemy.ReceiveAlert(target);
+    }
+
     IEnumerator TestShieldEncounter()
     {
         Game.DepthOverride = 3;
@@ -184,7 +253,7 @@ public partial class AdvancedDungeonTestRunner
         Game.ui.ActionButtons[1].onClick.Invoke();
         int after = Game.Progress.gold;
         Game.ui.ActionButtons[0].onClick.Invoke();
-        Check(Game.Progress.gold == after && ProgressionSave.Load().equippedModifications[1] == (int)WeaponModification.LargeMagazine
+        Check(Game.Progress.gold == after && ProgressionSave.Load().equippedModifications[2] == (int)WeaponModification.LargeMagazine
             && Game.OwnsModification(2, WeaponModification.QuickMagazine),
             "Purchased modifications can be swapped freely and the selected slot persists");
         Capture("weapon-modification-shop");

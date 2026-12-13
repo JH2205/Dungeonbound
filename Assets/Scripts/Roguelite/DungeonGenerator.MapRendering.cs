@@ -186,6 +186,8 @@ namespace FPSGame
             sceneryMeshes.Clear();
             foreach (var material in sceneryMaterials.Values) ReleaseRenderingAsset(material);
             sceneryMaterials.Clear();
+            ReleaseRenderingAsset(routeSignFont);
+            routeSignFont = null;
             ReleaseRenderingAsset(regionGround);
             regionGround = null;
         }

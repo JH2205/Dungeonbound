@@ -70,7 +70,7 @@ public partial class AdvancedDungeonTestRunner
         camera.rotation = Quaternion.LookRotation(wyvern.transform.position - camera.position);
         Capture("wyvern-second-phase");
         float startHeight = wyvern.transform.position.y;
-        encounter.Health.TakeDamage(100000);
+        FinishBossForValidation(encounter.Health);
         yield return new WaitForSecondsRealtime(.51f);
         Check(encounter.State == BossEncounterState.Victory && wyvern.transform.position.y < startHeight - 1
             && encounter.Pool.ActiveZones == 0, "Defeating the wyvern drops it toward the ground and cancels incoming attacks");

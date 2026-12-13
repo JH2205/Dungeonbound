@@ -13,7 +13,8 @@ namespace FPSGame
 
         static readonly Color Basalt = new Color(.32f, .28f, .25f);
         static readonly Color IronPlate = new Color(.43f, .39f, .32f);
-        Transform colossusUpper, colossusLeftLeg, colossusRightLeg;
+        Transform colossusUpper, colossusLeftLeg, colossusRightLeg, colossusHead;
+        readonly GameObject[] colossusEyes = new GameObject[2];
         ColossusArm leftArm, rightArm;
         ColossusHitZone colossusChest;
         Material colossusGlow;
@@ -54,7 +55,7 @@ namespace FPSGame
             ColossusArmor(colossusUpper, "Torso Armor", new Vector3(0, 2.55f, 0), new Vector3(8.25f, 5.75f, 5.18f));
             colossusChest = ColossusWeakPoint(colossusUpper, "Chest Fissure", new Vector3(0, 3.09f, 3.05f), 1.13f);
 
-            var head = Pivot(colossusUpper, "Stone Mask", new Vector3(0, 6.32f, .32f));
+            var head = colossusHead = Pivot(colossusUpper, "Stone Mask", new Vector3(0, 6.32f, .32f));
             generator.FoundryRock(head, Vector3.zero, new Vector3(4.15f, 3.22f, 3.75f), 2, new Color(.40f, .32f, .25f));
             generator.FoundryBlock(head, "Iron Visor", new Vector3(0, 1.68f, 1.53f),
                 new Vector3(3.38f, 1.12f, .91f), new Color(.24f, .23f, .21f), 0, false);
@@ -62,7 +63,7 @@ namespace FPSGame
             {
                 generator.FoundryBlock(head, "Eyebrow Iron", new Vector3(side * 1.05f, 2.02f, 2.02f),
                     new Vector3(1.5f, .48f, .40f), IronPlate, side * 6, false);
-                GlowShape(head, "Forge Eye", new Vector3(side * 1.04f, 1.64f, 2.09f), new Vector3(1.12f, .23f, .36f));
+                colossusEyes[(side + 1) / 2] = GlowShape(head, "Forge Eye", new Vector3(side * 1.04f, 1.64f, 2.09f), new Vector3(1.12f, .23f, .36f));
             }
             ColossusArmor(head, "Face Armor", new Vector3(0, 1.4f, .12f), new Vector3(3.8f, 2.8f, 3.77f));
             leftArm = BuildColossusArm(generator, -1);
@@ -124,11 +125,18 @@ namespace FPSGame
             return shape;
         }
 
-        internal void RaiseColossus(float progress)
+        internal void PresentColossusAwakening(float rise, float headLift, bool awake)
         {
-            float rise = Mathf.SmoothStep(0, 1, progress);
-            transform.position = Vector3.Lerp(Encounter.stageSpawn.position, Encounter.fightStart.position, rise);
-            SetColossusArm(null, Quaternion.Euler(-24 * (1 - rise), 0, 0));
+            float seated = 1 - rise;
+            colossusUpper.localPosition = new Vector3(0, 5.4f - 2.55f * seated, -.62f * seated);
+            colossusUpper.localRotation = Quaternion.Euler(23 * seated, 0, 0);
+            colossusHead.localRotation = Quaternion.Euler(29 * (1 - headLift), 0, 0);
+            colossusLeftLeg.localPosition = ColossusLegRest(-1) + new Vector3(-.76f, 0, 1.05f) * seated;
+            colossusRightLeg.localPosition = ColossusLegRest(1) + new Vector3(.76f, 0, 1.05f) * seated;
+            colossusLeftLeg.localRotation = Quaternion.Euler(-24 * seated, -12 * seated, 0);
+            colossusRightLeg.localRotation = Quaternion.Euler(-24 * seated, 12 * seated, 0);
+            SetColossusArm(null, Quaternion.Euler(-47 * seated, 0, 0));
+            foreach (var eye in colossusEyes) if (eye.activeSelf != awake) eye.SetActive(awake);
         }
 
         IEnumerator ColossusFight()
@@ -150,6 +158,7 @@ namespace FPSGame
                     yield return new WaitForSeconds(.36f);
                 }
 
+                if (FinalStandDue) { yield return LastStand(); continue; }
                 if (AttacksCompleted > 0) yield return AdvanceColossus();
                 int pattern = RegularAttackIndex % (PhaseTwo ? 6 : 5);
                 if (SignatureDue) yield return FightSignature();
@@ -388,6 +397,7 @@ namespace FPSGame
     {
         public DamageTeam Team => DamageTeam.Enemy;
         public bool IsExposed { get; private set; }
+        internal bool IsProtected => !health.CanReceiveDamage;
         BossHealth health;
         GameObject lit;
 

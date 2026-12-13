@@ -18,7 +18,7 @@ namespace FPSGame
             public ZoneShape shape;
             public int attack;
         }
-        struct Lobbed { public GameObject model; public Vector3 from, to; public float elapsed, duration; }
+        struct Lobbed { public GameObject model; public Vector3 from, to; public float elapsed, duration; public bool falling; }
         struct Impact { public GameObject model; public float remaining, size; }
         readonly Shot[] shots = new Shot[40];
         Zone[] zones;
@@ -85,10 +85,22 @@ namespace FPSGame
         }
         public void Lob(Vector3 from, Vector3 to, float flight, float radius, float damage, int attack)
         {
+            LaunchLob(from, to, flight, radius, damage, attack, false);
+        }
+
+        internal void Meteor(Vector3 landing, float flight, float radius, float damage, int attack)
+        {
+            LaunchLob(landing + Vector3.up * 22, landing, flight, radius, damage, attack, true);
+        }
+
+        void LaunchLob(Vector3 from, Vector3 to, float flight, float radius, float damage, int attack, bool falling)
+        {
             Danger(to, radius, flight, damage, attack);
             for (int i = 0; i < grenades.Length; i++) if (!grenades[i].model.activeSelf)
             {
                 grenades[i].from = from; grenades[i].to = to; grenades[i].duration = flight; grenades[i].elapsed = 0;
+                grenades[i].falling = falling;
+                grenades[i].model.transform.localScale = Vector3.one * (falling ? 1.25f : .6f);
                 grenades[i].model.transform.position = from; grenades[i].model.SetActive(true); return;
             }
         }
@@ -153,13 +165,21 @@ namespace FPSGame
                 if (shape == ZoneShape.Ring)
                     encounter.Game.Sound.PlayAt(DungeonSound.BossWave, point, .78f, 90, .92f, 65);
                 else if (damage > 0 && shape != ZoneShape.Mine)
-                    encounter.Game.Sound.PlayAt(DungeonSound.BossFuse, point, .57f, 57, shape == ZoneShape.Strip ? .88f : 1, 68);
+                {
+                    var cue = shape switch
+                    {
+                        ZoneShape.Strip => DungeonSound.SnipeWarning,
+                        ZoneShape.Sector or ZoneShape.SweepingWall => DungeonSound.BossAim,
+                        _ => DungeonSound.BossFuse
+                    };
+                    encounter.Game.Sound.PlayAt(cue, point, .57f, 57, 1, 68);
+                }
                 return;
             }
         }
         public bool DamagedPlayer(int attack) => landed.Contains(attack);
         public void SetDamageBudget(int attack, float maximum) { budgets[attack] = maximum * damageMultiplier; }
-        public void Hurt(float amount, int attack)
+        public void Hurt(float amount, int attack, Vector3? origin = null)
         {
             if (encounter.State != BossEncounterState.Fighting || amount <= 0) return;
             amount *= damageMultiplier;
@@ -171,7 +191,7 @@ namespace FPSGame
             else { if (!damaged.Add(attack)) return; }
             var player = encounter.Game.player;
             float health = player.currentHealth;
-            player.TakeDamage(amount);
+            player.TakeDamage(amount, origin ?? encounter.Actor.transform.position);
             if (player.currentHealth < health) landed.Add(attack);
         }
         void FixedUpdate()
@@ -189,8 +209,13 @@ namespace FPSGame
             {
                 ref var grenade = ref grenades[i]; if (!grenade.model.activeSelf) continue;
                 grenade.elapsed += Time.fixedDeltaTime; float t = Mathf.Clamp01(grenade.elapsed / grenade.duration);
-                grenade.model.transform.position = Vector3.Lerp(grenade.from, grenade.to, t) + Vector3.up * (4 * t * (1 - t) * 7);
-                if (t >= 1) grenade.model.SetActive(false);
+                grenade.model.transform.position = grenade.falling ? Vector3.Lerp(grenade.from, grenade.to, t * t)
+                    : Vector3.Lerp(grenade.from, grenade.to, t) + Vector3.up * (4 * t * (1 - t) * 7);
+                if (t >= 1)
+                {
+                    if (grenade.falling) Flash(grenade.to + Vector3.up * .45f, 2.8f);
+                    grenade.model.SetActive(false);
+                }
             }
             for (int i = 0; i < shots.Length; i++)
             {
@@ -211,7 +236,7 @@ namespace FPSGame
                 if (nearest >= 0)
                 {
                     var hit = hits[nearest]; var target = DamageTargets.Find(hit.collider);
-                    if (target != null && target.Team == DamageTeam.Player) Hurt(shot.damage, shot.attack);
+                    if (target != null && target.Team == DamageTeam.Player) Hurt(shot.damage, shot.attack, position - shot.velocity.normalized * 2);
                     if (target == null) encounter.Game.Sound.SurfaceImpact(hit.point);
                     Flash(hit.point, .35f); shot.life = 0;
                 }
@@ -242,7 +267,7 @@ namespace FPSGame
                 {
                     float previous = zone.radius * Mathf.Max(0, progress - Time.fixedDeltaTime / zone.duration);
                     float distance = offset.magnitude;
-                    if (distance >= previous - .75f && distance <= zone.radius * progress + .75f) Hurt(zone.damage, zone.attack);
+                    if (distance >= previous - .75f && distance <= zone.radius * progress + .75f) Hurt(zone.damage, zone.attack, zone.center);
                 }
                 if (zone.remaining <= 0)
                 {
@@ -333,7 +358,7 @@ namespace FPSGame
             var player = encounter.Game.player;
             bool hitsHeight = zone.overhead ? feetHeight < 2.9f && (!player.IsCrouching || feetHeight > .45f) : feetHeight < .68f;
             if (hitsHeight && !BlastBlocked(zone.center + zone.axis * along + Vector3.Cross(Vector3.up, zone.axis) * across))
-                Hurt(zone.damage, zone.attack);
+                Hurt(zone.damage, zone.attack, zone.center);
         }
 
         void ResolveZone(ref Zone zone, Vector3 player, Vector3 offset)
@@ -346,7 +371,7 @@ namespace FPSGame
                 float sideways = Vector3.Dot(offset, Vector3.Cross(Vector3.up, zone.axis));
                 Vector3 nearest = zone.center + zone.axis * Mathf.Clamp(along, -zone.radius, zone.radius);
                 if (Mathf.Abs(along) <= zone.radius && Mathf.Abs(sideways) <= zone.halfWidth
-                    && player.y - nearest.y < 3 && !BlastBlocked(nearest)) Hurt(zone.damage, zone.attack);
+                    && player.y - nearest.y < 3 && !BlastBlocked(nearest)) Hurt(zone.damage, zone.attack, zone.center);
                 for (int i = -2; i <= 2; i++) Flash(zone.center + zone.axis * (.39f * zone.radius * i) + Vector3.up * .45f, 1.8f);
                 return;
             }
@@ -355,7 +380,7 @@ namespace FPSGame
                 float distance = offset.magnitude;
                 if (distance >= zone.innerRadius && distance <= zone.radius
                     && Vector3.Angle(zone.axis, offset) <= zone.halfAngle && player.y - zone.center.y < 3 && !BlastBlocked(zone.center))
-                    Hurt(zone.damage, zone.attack);
+                    Hurt(zone.damage, zone.attack, zone.center);
                 for (int i = -1; i <= 1; i++)
                 {
                     Vector3 radial = Quaternion.AngleAxis(i * zone.halfAngle * .55f, Vector3.up) * zone.axis;
@@ -364,7 +389,7 @@ namespace FPSGame
                 return;
             }
             if (offset.sqrMagnitude <= zone.radius * zone.radius && player.y - zone.center.y < 3 && !BlastBlocked(zone.center))
-                Hurt(zone.damage, zone.attack);
+                Hurt(zone.damage, zone.attack, zone.center);
             Flash(zone.center + Vector3.up * .5f, zone.radius * .5f);
         }
         bool BlastBlocked(Vector3 center) => !HasClearLine(center + Vector3.up * .4f, encounter.Game.player.AimPoint);

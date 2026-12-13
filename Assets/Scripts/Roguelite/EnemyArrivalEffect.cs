@@ -47,7 +47,7 @@ namespace FPSGame
                 sound.minDistance = 3;
                 sound.maxDistance = 36;
                 sound.dopplerLevel = 0;
-                sound.volume = .33f;
+                sound.volume = .33f * RogueOptions.Effects;
                 sound.pitch = role == EnemyRole.Sniper ? 1.31f : role == EnemyRole.Flanker ? .81f : role == EnemyRole.Skirmisher ? 1.13f : 1;
                 effect.audioSource = sound;
             }

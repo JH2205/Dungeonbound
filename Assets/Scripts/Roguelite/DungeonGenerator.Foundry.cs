@@ -96,14 +96,39 @@ namespace FPSGame
             };
             room.walkPoint = Marker("Foundry Walk Point", encounter.Local(new Vector3(0, .05f, -39)), root);
             room.entrances = new[] { Marker("Foundry Entrance", encounter.Local(new Vector3(0, .05f, -48)), root) };
-            encounter.stageSpawn = Marker("Boss Reveal Start", encounter.Local(node.fossil ? new Vector3(0, .04f, 43) : new Vector3(0, -17.4f, 0)), root);
+            encounter.stageSpawn = Marker("Boss Reveal Start", node.fossil ? encounter.Local(new Vector3(0, .04f, 47.75f)) : root.position, root);
             encounter.fightStart = Marker("Boss Fight Start", node.fossil ? encounter.Local(new Vector3(0, .04f, 19)) : root.position, root);
             encounter.playerStart = Marker("Arena Start", encounter.Local(new Vector3(0, .06f, node.fossil ? -26 : -22)), root);
+            if (node.fossil) encounter.stageGate = BuildFossilBarricade(frame, basalt, trim);
             encounter.innerSeal = BuildBossGate("Foundry Entry Seal", encounter.Local(new Vector3(0, 0, -edge)), rotation, 8, root);
             DressBossGate(encounter.Local(new Vector3(0, 0, -edge)), rotation, 8, root, false);
             var ante = Layout.nodes[node.neighbors[0]];
             BuildBossPedestal(Center(ante) + rotation * new Vector3(0, 0, 4.15f), rotation, BossGeometry.transform);
             return room;
+        }
+
+        GameObject BuildFossilBarricade(Transform frame, Color stone, Color trim)
+        {
+            var entrance = Marker("Fossil Breach", frame.TransformPoint(new Vector3(0, 0, 33.8f)), frame);
+            entrance.localRotation = Quaternion.identity;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                FoundryRock(entrance, new Vector3(side * 7.0f, 0, 0), new Vector3(2.6f, 8.2f, 3.4f), side * 13, stone);
+                FoundryBlock(entrance, "Breach Stone Band", new Vector3(side * 7.0f, 4.9f, 0), new Vector3(2.65f, .55f, 3.45f), trim, side * 13, false);
+            }
+
+            // 컷신 전용 벽. 엄폐물과 내비메시에는 영향을 주지 않는다.
+            var wall = Marker("Breakable Fossil Barricade", entrance.position, entrance);
+            wall.localRotation = Quaternion.identity;
+            for (int row = 0; row < 4; row++)
+                for (int column = 0; column < 4; column++)
+                {
+                    float x = (column - 1.5f) * 3.0f + (row % 2 == 0 ? -.18f : .18f);
+                    Vector3 center = new Vector3(x, 1.40f + row * 2.52f, (column % 2 == 0 ? -.08f : .11f));
+                    FoundryBlock(wall, "Barricade Fragment", center, new Vector3(2.94f, 2.48f, 1.86f),
+                        Color.Lerp(stone * .83f, trim, .16f + ((row * 3 + column) % 5) * .10f), (column - row) * 2.3f, false);
+                }
+            return wall.gameObject;
         }
 
         void BuildFoundryFurnace(Transform parent, Vector3 point, float facing, Color stone, Color trim)

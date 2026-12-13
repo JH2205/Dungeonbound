@@ -65,9 +65,8 @@ namespace FPSGame
                 case BossKind.Tyrannosaur:
                     brain.BuildImportedBoss("Tyrannosaur", 10.8f, .04f, RexIdle, "Head", "Torso");
                     brain.TintFossil();
-                    brain.AddExpansionBody(new Vector3(0, 4.2f, 0), 2.6f, 8.4f);
                     brain.mouth = brain.FindModelPart("Head");
-                    AddFlightHitbox(brain.mouth, 1.95f);
+                    brain.BuildRexHitboxes();
                     break;
             }
             root.transform.SetPositionAndRotation(encounter.stageSpawn.position, encounter.facing * Quaternion.Euler(0, 180, 0));
@@ -133,6 +132,41 @@ namespace FPSGame
             collider.center = center; collider.radius = radius; collider.height = height; collider.direction = direction;
         }
 
+        void BuildRexHitboxes()
+        {
+            var body = FindModelPart("Body");
+            var back = FindModelPart("Back");
+            var hips = FindModelPart("Hips");
+            var torso = FindModelPart("Torso");
+            var shoulders = FindModelPart("Shoulders");
+            var neck = FindModelPart("Neck");
+            // 가슴과 골반이 각자 움직이는 위치를 따라가게 나눠 감싼다.
+            AddRexHitbox("Rex Main Torso", body, back, shoulders, .80f, 2.3f);
+            AddRexHitbox("Rex Belly", torso, hips, torso, -.55f, 1.85f);
+            AddRexHitbox("Rex Chest", shoulders, shoulders, neck, .30f, 1.75f);
+            AddRexHitbox("Rex Tail Base", back, back, FindModelPart("Tail2"), 0, 1.35f);
+            foreach (string side in new[] { ".L", ".R" })
+            {
+                var thigh = FindModelPart("BackUpLeg" + side);
+                AddRexHitbox("Rex Thigh" + side, thigh, thigh, FindModelPart("BackLowLeg" + side), 0, 1.14f);
+            }
+            AddFlightHitbox(mouth, 1.95f);
+        }
+
+        static void AddRexHitbox(string label, Transform anchor, Transform from, Transform to, float lift, float radius)
+        {
+            var piece = new GameObject(label).transform;
+            piece.SetParent(anchor, false);
+            Vector3 axis = to.position - from.position;
+            piece.SetPositionAndRotation((from.position + to.position) * .5f + Vector3.up * lift,
+                Quaternion.FromToRotation(Vector3.forward, axis.normalized));
+            var capsule = piece.gameObject.AddComponent<CapsuleCollider>();
+            float scale = Mathf.Abs(piece.lossyScale.x);
+            capsule.direction = 2;
+            capsule.radius = radius / scale;
+            capsule.height = (axis.magnitude + 2 * radius) / scale;
+        }
+
         Light AddExpansionLight(Transform parent, Vector3 point, Color color, float range)
         {
             var light = new GameObject("Boss Glow").AddComponent<Light>();
@@ -178,14 +212,16 @@ namespace FPSGame
                     transform.position = Vector3.Lerp(start, end, travel) + Vector3.up * Mathf.Sin(travel * Mathf.PI) * .68f;
                     SetExpansionClip(GhostIdle, true);
                     break;
-                case BossKind.Tyrannosaur:
-                    transform.position = Vector3.Lerp(start, end, travel);
-                    SetExpansionClip(travel < .94f ? "TRex_Walk" : RexIdle, true);
-                    break;
                 case BossKind.Mimic:
                     PresentMimicWalk(start, end, travel);
                     break;
             }
+        }
+
+        internal void PresentRexBreach(float travel, bool rushing)
+        {
+            transform.position = Vector3.Lerp(Encounter.stageSpawn.position, Encounter.fightStart.position, travel);
+            SetExpansionClip(rushing ? "TRex_Run" : RexIdle, true, rushing ? 1.08f : 1);
         }
 
         internal void PlayExpansionDeath()
@@ -326,6 +362,11 @@ namespace FPSGame
                         case "LightGreen": color = new Color(.80f, .60f, .43f); break;
                         case "LightYellow": color = new Color(.96f, .85f, .63f); break;
                         default: continue;
+                    }
+                    if (RexFrenzy)
+                    {
+                        color = materials[i].name == "LightYellow" ? new Color(1, .88f, .62f)
+                            : materials[i].name == "LightGreen" ? new Color(1, .52f, .28f) : new Color(.68f, .22f, .15f);
                     }
                     renderer.GetPropertyBlock(expansionProperties, i);
                     SetImportedColor(expansionProperties, color);

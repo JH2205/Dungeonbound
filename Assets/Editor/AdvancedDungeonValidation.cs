@@ -375,9 +375,34 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     IEnumerator Test()
     {
         yield return new WaitForSecondsRealtime(1); Pair(); yield return new WaitForSecondsRealtime(.2f);
+        if (Environment.GetEnvironmentVariable("DUNGEON_ENCOUNTER_TUNING_ONLY") == "1")
+        {
+            yield return TestEnemyAttackCadence();
+            yield return TestBossLastStands();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_BOSS_LAST_STAND_ONLY") == "1")
+        {
+            yield return TestBossLastStands();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_RAMP_SIGNS_ONLY") == "1")
+        {
+            yield return TestRampTraversalAndSigns();
+            yield return TestDungeonBiomes();
+            yield break;
+        }
+        if (Environment.GetEnvironmentVariable("DUNGEON_EXPEDITION_POLISH_ONLY") == "1")
+        {
+            yield return TestExpeditionPolish();
+            yield return TestDungeonBiomes();
+            yield break;
+        }
         if (Environment.GetEnvironmentVariable("DUNGEON_ARMORY_UI_ONLY") == "1")
         {
+            CheckLegacyDepthSave();
             yield return TestArmoryPresentation();
+            yield return TestPistolModificationsInCombat();
             Game.DepthOverride = 1;
             Game.SeedOverride = 101;
             Game.BeginExpedition(); yield return WaitGenerated(); yield return Enter(0);
@@ -685,7 +710,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             "Entering or returning to the antechamber leaves the original crate in place");
         var encounter = Game.generator.Boss; yield return new WaitForSecondsRealtime(.2f); encounter.BeginIntro(); encounter.CompleteIntro();
         Check(encounter.State == BossEncounterState.Fighting, "The antechamber leads into a boss encounter");
-        encounter.Health.TakeDamage(10000); yield return null; yield return null;
+        FinishBossForValidation(encounter.Health); yield return null; yield return null;
         var portalVisual = Game.returnPortal.GetComponent<ReturnPortalVisual>();
         var portal = Game.returnPortal.GetComponent<RogueInteractable>();
         Check(encounter.State == BossEncounterState.Victory && encounter.Actor.gameObject.activeSelf && !portal.CanUse,
@@ -766,24 +791,20 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     {
         var hud = (RectTransform)GameObject.Find("Roguelite HUD").transform;
         var map = hud.Find("Dungeon Map");
-        var title = (RectTransform)map.Find("Map Title");
         var plot = (RectTransform)map.Find("Map Plot");
         var geometry = plot.Find("Map Geometry");
         var dot = (RectTransform)plot.Find("Map Player");
         var layout = Game.generator.Layout;
         int ante = Array.FindIndex(layout.nodes, node => node.template == RoomTemplate.Antechamber);
-        var titleCorners = new Vector3[4]; var plotCorners = new Vector3[4];
-        title.GetWorldCorners(titleCorners); plot.GetWorldCorners(plotCorners);
-        Check(titleCorners[0].y > plotCorners[1].y, "The minimap heading and the clipped room map have separate vertical areas");
+        Check(map.GetComponentsInChildren<TMPro.TMP_Text>().Length == 0, "The minimap uses symbols without titles or room names");
         Check(geometry.Find("Map Room " + ante) == null && geometry.Find("Map Room " + layout.ExitIndex) != null
-            && geometry.GetComponentsInChildren<TMPro.TMP_Text>().Count(label => label.text == "보스") == 1
             && geometry.Cast<Transform>().Count(child => child.name == "Map Passage") == layout.nodes.Sum(node => node.neighbors.Length) / 2,
-            "The minimap has one boss room label and keeps all passages through its unlabeled antechamber");
+            "The minimap keeps all passages through its unlabeled antechamber");
         var bossTile = (RectTransform)geometry.Find("Map Room " + layout.ExitIndex);
-        var bossLabel = bossTile.GetComponentInChildren<TMPro.TMP_Text>().rectTransform;
+        var bossLabel = (RectTransform)bossTile.Find("Map Boss Icon");
         var labelBounds = RectTransformUtility.CalculateRelativeRectTransformBounds(bossTile, bossLabel);
         Check(!bossTile.rect.Overlaps(new Rect(labelBounds.min, labelBounds.size)),
-            "The boss label sits outside the arena tile and cannot be covered by a dot within the arena");
+            "The boss icon sits outside the arena tile and cannot be covered by a dot within the arena");
         Check(dot.gameObject.activeInHierarchy && dot.GetComponentInChildren<UnityEngine.UI.Image>().sprite != null
             && dot.GetChild(0).GetComponent<UnityEngine.UI.Image>().color.r > .95f
             && dot.GetChild(0).GetComponent<UnityEngine.UI.Image>().color.g < .28f,
@@ -851,9 +872,13 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
                 "Legacy saves without depth history preserve gold and equipment and start unlocking from depth one");
             File.WriteAllText(legacyPath, "{\"version\":3,\"gold\":850,\"ownedWeapons\":[true,true,false,false],\"nextDepth\":9,\"ownedModifications\":2,\"equippedModifications\":[1,0,0]}");
             migrated = ProgressionSave.Load();
-            Check(migrated.gold == 850 && migrated.ownedWeapons[1] && migrated.equippedModifications[0] == 1
+            Check(migrated.gold == 850 && migrated.ownedWeapons[1] && migrated.equippedModifications.SequenceEqual(new[] { 0, 1, 0, 0 })
                 && migrated.highestClearedDepth == 8 && !JsonUtility.ToJson(migrated).Contains("nextDepth"),
                 "A legacy unlocked depth is restored without losing gold, equipment or modifications");
+            File.WriteAllText(legacyPath, "{\"version\":4,\"ownedWeapons\":[true,true,true,true],\"highestClearedDepth\":3,\"ownedModifications\":74,\"equippedModifications\":[1,3,6]}");
+            migrated = ProgressionSave.Load();
+            Check(migrated.equippedModifications.SequenceEqual(new[] { 0, 1, 3, 6 }) && migrated.highestClearedDepth == 3,
+                "A previous save retains all three purchased weapon modifications when the pistol slot is added");
             File.WriteAllText(legacyPath, "{\"version\":4,\"ownedWeapons\":[true,false,false,false],\"highestClearedDepth\":99}");
             Check(ProgressionSave.Load().highestClearedDepth == DungeonLayout.MaxDepth, "Saved cleared depth is capped at the final boss");
         }
@@ -913,7 +938,7 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         float before = Game.player.currentHealth;
         encounter.Pool.Hurt(20, encounter.Pool.NextAttack());
         Check(before - Game.player.currentHealth > 20, "A real pooled boss hit scales its damage with depth");
-        encounter.Health.TakeDamage(100000);
+        FinishBossForValidation(encounter.Health);
         var portal = Game.returnPortal.GetComponent<RogueInteractable>();
         float limit = Time.realtimeSinceStartup + 5;
         while (!portal.CanUse && Time.realtimeSinceStartup < limit) yield return null;
@@ -952,8 +977,8 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         encounter = Game.generator.Boss;
         encounter.BeginIntro(); encounter.CompleteIntro();
         int beforeBonus = Game.RunGold;
-        encounter.Health.TakeDamage(100000);
-        encounter.SecondaryActor.health.TakeDamage(100000);
+        FinishBossForValidation(encounter.Health);
+        FinishBossForValidation(encounter.SecondaryActor.health);
         yield return null; yield return null;
         Check(encounter.State == BossEncounterState.Victory && Game.RunGold == beforeBonus + 230
             && ProgressionSave.Load().gold == gold,
@@ -995,10 +1020,11 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
         var cues = ((DungeonSound[])Enum.GetValues(typeof(DungeonSound))).Select(sound.Clip).ToArray();
         Check(cues.All(clip => clip != null && clip.length > .075f) && cues.Distinct().Count() == cues.Length,
             "Every audio cue has its own imported clip");
-        var tracks = new[] { DungeonSound.HubLoop, DungeonSound.DungeonLoop, DungeonSound.BossLoop, DungeonSound.FinalBossLoop }
+        var tracks = new[] { DungeonSound.HubLoop, DungeonSound.DungeonLoop, DungeonSound.DesertLoop,
+            DungeonSound.JungleLoop, DungeonSound.QuarryLoop, DungeonSound.BossLoop, DungeonSound.FinalBossLoop }
             .Select(sound.Clip).ToArray();
         Check(tracks.All(clip => clip.loadType == AudioClipLoadType.Streaming && clip.channels == 2 && clip.length > 60),
-            "All four stereo background tracks stream their full loops");
+            "All seven stereo background tracks stream their full loops");
         Check(cues.Except(tracks).All(clip =>
         {
             var frames = new float[Mathf.Min(clip.samples, 4096) * clip.channels];
@@ -1043,12 +1069,30 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
     IEnumerator TestAudioRefresh()
     {
         CheckDungeonAudio();
-        foreach (int depth in new[] { 1, DungeonLayout.MaxDepth })
+        foreach (var (depth, expected) in new[] { (1, DungeonSound.DungeonLoop), (4, DungeonSound.DesertLoop),
+            (7, DungeonSound.JungleLoop), (9, DungeonSound.QuarryLoop) })
+        {
+            Game.DepthOverride = depth;
+            Game.SeedOverride = 101;
+            Game.BeginExpedition();
+            yield return WaitGenerated();
+            yield return new WaitForSecondsRealtime(.9f);
+            var exploration = PlayingTrack(expected);
+            Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon && exploration != null && exploration.isPlaying
+                && PlayingTrack(DungeonSound.HubLoop) == null, $"Depth {depth} fades to its own regional track {expected}");
+            yield return Enter(0);
+            Check(PlayingTrack(expected) == exploration && exploration.isPlaying,
+                $"Moving from the arrival room into combat keeps the {expected} loop running");
+            Game.ReturnToHub();
+        }
+
+        foreach (int depth in new[] { 3, DungeonLayout.MaxDepth })
         {
             Game.DepthOverride = depth;
             yield return PrepareBossArena(101);
-            Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon && PlayingTrack(DungeonSound.DungeonLoop) != null,
-                "Exploration plays the ruins loop before the boss entrance");
+            var exploration = depth == DungeonLayout.MaxDepth ? DungeonSound.QuarryLoop : DungeonSound.DungeonLoop;
+            Check(Game.Sound.Soundscape == DungeonSoundscape.Dungeon && PlayingTrack(exploration) != null,
+                "The region's exploration loop plays up to the boss entrance");
             var encounter = Game.generator.Boss;
             encounter.BeginIntro();
             yield return new WaitForSecondsRealtime(.28f);
@@ -1063,11 +1107,25 @@ public partial class AdvancedDungeonTestRunner : MonoBehaviour
             yield return new WaitForSecondsRealtime(.36f);
             Check(music.volume < combatVolume * .75f, "Pause ducks the selected music without advancing game time");
             Game.ui.CancelPanel();
-            encounter.Health.TakeDamage(100000);
+            FinishBossForValidation(encounter.Health);
             yield return new WaitForSecondsRealtime(.18f);
             Check(Game.Sound.Soundscape == DungeonSoundscape.Silent, "Defeating the boss fades out the fight music");
+            if (depth == 3)
+            {
+                float deadline = Time.realtimeSinceStartup + 6;
+                while (!Game.CanChooseExit && Time.realtimeSinceStartup < deadline) yield return null;
+                Check(Game.CanChooseExit, "The depth-three victory opens the next-depth portal");
+                Game.ContinueExpedition();
+                yield return WaitGenerated();
+                yield return new WaitForSecondsRealtime(.9f);
+                Check(Game.Depth == 4 && PlayingTrack(DungeonSound.DesertLoop)?.isPlaying == true,
+                    "Continuing through a region boundary changes the music to the new area's track");
+            }
         }
         Game.ReturnToHub();
+        yield return new WaitForSecondsRealtime(.9f);
+        Check(PlayingTrack(DungeonSound.HubLoop)?.isPlaying == true && PlayingTrack(DungeonSound.QuarryLoop) == null,
+            "The return to the hub restores its track after the quarry and final boss");
     }
 
     static void Capture(string name, int width = 1600, int height = 900)

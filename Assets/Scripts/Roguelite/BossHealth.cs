@@ -15,6 +15,13 @@ namespace FPSGame
 
         public static bool IsArmored(IDamageable target) => target is BossHealth || target is ColossusHitZone;
 
+        public static bool IsProtected(IDamageable target) => target switch
+        {
+            BossHealth boss => !boss.CanReceiveDamage,
+            ColossusHitZone zone => zone.IsProtected,
+            _ => false
+        };
+
         public static bool IsWeakPoint(Collider collider, Vector3 point)
         {
             if (!(collider is CapsuleCollider capsule) || capsule.direction != 1) return false;
@@ -30,6 +37,8 @@ namespace FPSGame
         public float Current { get; private set; }
         public bool Dead => Current <= 0;
         public bool Vulnerable { get; set; }
+        public bool CanReceiveDamage => Vulnerable && !Dead && encounter.State == BossEncounterState.Fighting
+            && !actor.FinalStandInvulnerable && !actor.AtLastStandFloor;
         public BossEncounter encounter;
         BossBrain actor;
         public void Initialize(BossEncounter owner, float hp)
@@ -39,9 +48,9 @@ namespace FPSGame
         }
         public void TakeDamage(float amount)
         {
-            if (!Vulnerable || Dead || amount <= 0 || encounter.State != BossEncounterState.Fighting) return;
+            if (amount <= 0 || !CanReceiveDamage) return;
             float multiplier = encounter.kind != BossKind.Colossus && actor.CounterOpen ? 1.35f : 1;
-            Current = Mathf.Max(0, Current - amount * multiplier * actor.ExpansionArmor * actor.FrontalGuard);
+            Current = actor.KeepLastStandHealth(Mathf.Max(0, Current - amount * multiplier * actor.ExpansionArmor * actor.FrontalGuard));
             encounter.OnBossDamaged();
             // 결산은 LateUpdate에서 수행. 같은 물리 프레임의 플레이어 사망을 먼저 확인
         }

@@ -4,18 +4,29 @@ namespace FPSGame
 {
     public enum WeaponModification
     {
-        Standard, FocusedChoke, DodgeChoke, LargeMagazine, QuickMagazine, PrecisionOptic, QuickOptic
+        Standard, FocusedChoke, DodgeChoke, LargeMagazine, QuickMagazine, PrecisionOptic, QuickOptic,
+        LightTrigger, HeavyRounds
     }
 
     public static class WeaponModifications
     {
-        public static WeaponModification Option(int weapon, int option) =>
-            weapon >= 1 && weapon <= 3 && (option == 0 || option == 1)
-                ? (WeaponModification)((weapon - 1) * 2 + option + 1)
-                : WeaponModification.Standard;
+        public static WeaponModification Option(int weapon, int option) => (weapon, option) switch
+        {
+            (0, 0) => WeaponModification.LightTrigger,
+            (0, 1) => WeaponModification.HeavyRounds,
+            (1, 0) => WeaponModification.FocusedChoke,
+            (1, 1) => WeaponModification.DodgeChoke,
+            (2, 0) => WeaponModification.LargeMagazine,
+            (2, 1) => WeaponModification.QuickMagazine,
+            (3, 0) => WeaponModification.PrecisionOptic,
+            (3, 1) => WeaponModification.QuickOptic,
+            _ => WeaponModification.Standard
+        };
 
         public static int Price(WeaponModification mod) => mod switch
         {
+            WeaponModification.LightTrigger => 80,
+            WeaponModification.HeavyRounds => 100,
             WeaponModification.FocusedChoke or WeaponModification.DodgeChoke => 140,
             WeaponModification.LargeMagazine or WeaponModification.QuickMagazine => 185,
             WeaponModification.PrecisionOptic or WeaponModification.QuickOptic => 220,
@@ -24,6 +35,8 @@ namespace FPSGame
 
         public static string Title(WeaponModification mod) => mod switch
         {
+            WeaponModification.LightTrigger => "경량 방아쇠",
+            WeaponModification.HeavyRounds => "중량 탄두",
             WeaponModification.FocusedChoke => "집탄 초크",
             WeaponModification.DodgeChoke => "회피 초크",
             WeaponModification.LargeMagazine => "확장 탄창",
@@ -44,6 +57,15 @@ namespace FPSGame
             _ => "기본 무기 성능으로 돌아갑니다."
         };
 
+        internal static float ShotIntervalScale(WeaponModification mod) => mod switch
+        {
+            WeaponModification.LightTrigger => .80f,
+            WeaponModification.HeavyRounds => 1.15f,
+            _ => 1
+        };
+
+        internal static float ShotDamageScale(WeaponModification mod) => mod == WeaponModification.HeavyRounds ? 1.30f : 1;
+
         public static float ReloadScale(WeaponModification mod) => mod switch
         {
             WeaponModification.LargeMagazine => 1.15f,
@@ -57,8 +79,8 @@ namespace FPSGame
         float dodgeChokeUntil;
         int[] baseMagazines;
 
-        public WeaponModification ActiveModification(int weapon) => weapon >= 1 && weapon <= 3
-            ? (WeaponModification)Progress.equippedModifications[weapon - 1] : WeaponModification.Standard;
+        public WeaponModification ActiveModification(int weapon) => weapon >= 0 && weapon < Progress.equippedModifications.Length
+            ? (WeaponModification)Progress.equippedModifications[weapon] : WeaponModification.Standard;
 
         public WeaponModification ActiveModification(WeaponController weapon) =>
             ActiveModification(System.Array.IndexOf(weapons.weapons, weapon));
@@ -69,7 +91,7 @@ namespace FPSGame
 
         public bool EquipModification(int weapon, WeaponModification mod)
         {
-            if (State != ExpeditionState.Hub || baseMagazines == null || weapon < 1 || !OwnsWeapon(weapon)) return false;
+            if (State != ExpeditionState.Hub || baseMagazines == null || !OwnsWeapon(weapon)) return false;
             if (mod != WeaponModification.Standard && mod != WeaponModifications.Option(weapon, 0)
                 && mod != WeaponModifications.Option(weapon, 1)) return false;
             if (ActiveModification(weapon) == mod) return true;
@@ -78,15 +100,15 @@ namespace FPSGame
             int price = owned ? 0 : WeaponModifications.Price(mod);
             if (Progress.gold < price) return false;
             int oldGold = Progress.gold, oldOwned = Progress.ownedModifications;
-            int oldMod = Progress.equippedModifications[weapon - 1];
+            int oldMod = Progress.equippedModifications[weapon];
             Progress.gold -= price;
             if (mod != WeaponModification.Standard) Progress.ownedModifications |= 1 << (int)mod;
-            Progress.equippedModifications[weapon - 1] = (int)mod;
+            Progress.equippedModifications[weapon] = (int)mod;
             if (!ProgressionSave.Write(Progress))
             {
                 Progress.gold = oldGold;
                 Progress.ownedModifications = oldOwned;
-                Progress.equippedModifications[weapon - 1] = oldMod;
+                Progress.equippedModifications[weapon] = oldMod;
                 ui.Notify("개조를 저장하지 못했습니다.");
                 return false;
             }

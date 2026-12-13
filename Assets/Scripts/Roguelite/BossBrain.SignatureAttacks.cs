@@ -7,6 +7,7 @@ namespace FPSGame
     public partial class BossBrain
     {
         GameObject shieldPlate;
+        Mesh shieldMesh;
         bool twinRelayReady;
         static readonly WaitForFixedUpdate PhysicsTick = new WaitForFixedUpdate();
 
@@ -61,21 +62,72 @@ namespace FPSGame
             yield return MimicRecovery(PhaseTwo);
         }
 
+        void ShowGatekeeperShield()
+        {
+            if (shieldPlate == null)
+            {
+                shieldPlate = new GameObject("Gatekeeper Shield");
+                shieldPlate.transform.SetParent(transform, false);
+                shieldPlate.transform.localPosition = new Vector3(0, 1.48f, 1.18f);
+                shieldMesh = BuildKiteShieldMesh();
+                var palette = Encounter.generator.palette;
+                AddShieldPlate("Forged Shield Rim", Vector3.zero, new Vector3(1.09f, 1.11f, .23f), palette.portalTrim);
+                AddShieldPlate("Forged Shield Face", new Vector3(0, .01f, .115f), new Vector3(.95f, .96f, .10f), palette.iron);
+                AddShieldPlate("Shield Crest", new Vector3(0, .06f, .19f), new Vector3(.31f, .48f, .13f), palette.portalTrim);
+                foreach (float side in new[] { -1f, 1f })
+                    foreach (float height in new[] { -.33f, .49f })
+                        ExpansionDetail(shieldPlate.transform, "Shield Rivet", PrimitiveType.Sphere,
+                            new Vector3(side * .68f, height, .18f), new Vector3(.14f, .14f, .075f), Color.white, palette.portalTrim);
+            }
+            shieldPlate.SetActive(true);
+            if (weapon != null) weapon.gameObject.SetActive(false);
+        }
+
+        void HideGatekeeperShield()
+        {
+            if (shieldPlate == null || !shieldPlate.activeSelf) return;
+            shieldPlate.SetActive(false);
+            if (weapon != null) weapon.gameObject.SetActive(true);
+        }
+
+        void AddShieldPlate(string label, Vector3 position, Vector3 size, Material material)
+        {
+            var plate = Pivot(shieldPlate.transform, label, position);
+            plate.localScale = size;
+            plate.gameObject.AddComponent<MeshFilter>().sharedMesh = shieldMesh;
+            plate.gameObject.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        static Mesh BuildKiteShieldMesh()
+        {
+            Vector2[] points = { new Vector2(-.77f, .91f), new Vector2(.77f, .91f), new Vector2(1, .65f),
+                new Vector2(.80f, -.38f), new Vector2(0, -1.14f), new Vector2(-.80f, -.38f), new Vector2(-1, .65f) };
+            int count = points.Length;
+            var vertices = new Vector3[count * 2 + 2];
+            var triangles = new int[count * 12];
+            vertices[count * 2] = new Vector3(0, 0, .70f);
+            vertices[count * 2 + 1] = new Vector3(0, 0, -.5f);
+            for (int i = 0; i < count; i++)
+            {
+                int next = (i + 1) % count;
+                vertices[i] = new Vector3(points[i].x, points[i].y, .37f);
+                vertices[i + count] = new Vector3(points[i].x, points[i].y, -.5f);
+                int t = i * 12;
+                triangles[t] = count * 2; triangles[t + 1] = next; triangles[t + 2] = i;
+                triangles[t + 3] = count * 2 + 1; triangles[t + 4] = i + count; triangles[t + 5] = next + count;
+                triangles[t + 6] = i; triangles[t + 7] = next; triangles[t + 8] = i + count;
+                triangles[t + 9] = next; triangles[t + 10] = next + count; triangles[t + 11] = i + count;
+            }
+            var mesh = new Mesh { name = "Forged Kite Shield", vertices = vertices, triangles = triangles };
+            mesh.RecalculateNormals();
+            return mesh;
+        }
+
         IEnumerator ShieldPress()
         {
             CurrentPattern = BossPattern.ShieldPress;
             Warn("방패 전진 · 측면이나 뒤를 노리기");
-            if (shieldPlate == null)
-            {
-                shieldPlate = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                shieldPlate.name = "Gatekeeper Shield";
-                shieldPlate.transform.SetParent(transform, false);
-                shieldPlate.transform.localPosition = new Vector3(0, 1.48f, 1.16f);
-                shieldPlate.transform.localScale = new Vector3(2.34f, 2.26f, .20f);
-                shieldPlate.GetComponent<Collider>().enabled = false;
-                shieldPlate.GetComponent<Renderer>().sharedMaterial = Encounter.generator.palette.portal;
-            }
-            shieldPlate.SetActive(true);
+            ShowGatekeeperShield();
             Face(Player.transform.position);
             Encounter.Game.Sound.PlayAt(DungeonSound.Armor, transform.position, .82f, 72, .86f);
             MoveAroundPlayer(5.6f, 0, PhaseTwo ? 12 : 10, false);
@@ -97,7 +149,7 @@ namespace FPSGame
                 yield return new WaitForSeconds(.69f);
             }
             else yield return new WaitForSeconds(.72f);
-            shieldPlate.SetActive(false);
+            HideGatekeeperShield();
             counterReason = "방패 내림";
         }
 

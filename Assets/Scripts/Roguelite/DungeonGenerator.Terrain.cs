@@ -34,23 +34,23 @@ namespace FPSGame
                 collider.center = Vector3.up * collider.size.y / 2;
             }
 
-            void RampTo(Vector3 position, float height, float distance, float width, bool fromFar)
+            void RampTo(Vector3 position, float height, float distance, float width, bool fromFar, float yawOffset = 0)
             {
-                var look = fromFar ? rotation * Quaternion.Euler(0, 180, 0) : rotation;
-                float angle = Mathf.Atan2(height, distance) * Mathf.Rad2Deg;
-                var mesh = Cube("Regional Walkable Ramp", parent.position + rotation * position
-                    + Vector3.up * (height / 2 - .15f * Mathf.Cos(angle * Mathf.Deg2Rad)),
-                    new Vector3(width, .3f, Mathf.Sqrt(distance * distance + height * height)), palette.stone, parent);
-                mesh.transform.rotation = look * Quaternion.Euler(-angle, 0, 0);
+                var look = rotation * Quaternion.Euler(0, yawOffset + (fromFar ? 180 : 0), 0);
+                WalkableRamp("Regional Walkable Ramp", parent.position + rotation * position, height, distance, width, look, parent);
             }
 
             switch (node.template)
             {
                 case RoomTemplate.DesertBasin:
+                    room.CombatHint = "세 차례 교전 · 엄폐물을 옮겨 다니며 대응";
+                    room.WaveHints = new[] { "중앙 정찰대 접근", "측면 증원 접근", "방패 전열과 양쪽 증원 접근" };
                     Rock(new Vector3(-20, 0, -12), new Vector3(10, 1.55f, 4), -17);
                     Rock(new Vector3(19, 0, 3), new Vector3(11, 2.15f, 5), 26);
                     Rock(new Vector3(-12, 0, 14), new Vector3(7, 1.4f, 4), 12);
                     Rock(new Vector3(16, 0, 19), new Vector3(7, 1.8f, 4), -11);
+                    Block("Basin Relay Cover", new Vector3(side * 6, .72f, 7), new Vector3(6, 1.44f, 1.15f));
+                    Block("Basin Relay Cover", new Vector3(-side * 5, .72f, -5), new Vector3(6, 1.44f, 1.15f));
                     // 분지의 좌우와 뒤쪽까지 각 웨이브의 적을 분산한다.
                     Spawn(EnemyRole.Rifleman, -12, -6);
                     Spawn(EnemyRole.Skirmisher, 10, -5);
@@ -67,9 +67,9 @@ namespace FPSGame
                     Spawn(alternateSquad ? EnemyRole.Skirmisher : EnemyRole.Flanker, -side * 8, 18, 1);
                     Spawn(EnemyRole.Rifleman, -side * 27, 14, 1);
                     Spawn(EnemyRole.Skirmisher, -side * 25, -22, 1);
-                    Spawn(EnemyRole.Rifleman, 9, 4, 1);
-                    Spawn(EnemyRole.Rifleman, -9, -11, 1);
-                    if (expeditionDepth >= 6) Spawn(EnemyRole.Flanker, -side * 29, 0, 1);
+                    Spawn(EnemyRole.Rifleman, side * 18, 10, 1);
+                    Spawn(EnemyRole.Rifleman, side * 16, -24, 1);
+                    if (expeditionDepth >= 6) Spawn(EnemyRole.Flanker, side * 29, 0, 1);
 
                     Spawn(EnemyRole.Shield, -side * 15, -4, 2);
                     Spawn(EnemyRole.Rifleman, 10, 14, 2);
@@ -100,6 +100,7 @@ namespace FPSGame
                     if (expeditionDepth >= 6) Spawn(EnemyRole.Flanker, -9 * side, -13);
                     break;
                 case RoomTemplate.JungleBridge:
+                    room.CombatHint = "수관으로 올라가거나 다리 아래 엄폐로 우회";
                     float bridgeX = side * 9;
                     float deck = node.index == 3 ? 4.45f : 3.8f;
                     Block("Canopy Crossing", new Vector3(bridgeX, deck - .25f, 0), new Vector3(6, .5f, 14));
@@ -112,6 +113,8 @@ namespace FPSGame
                         Block("Bridge Pier", new Vector3(bridgeX + edge * 2.55f, pier / 2, edge * 4), new Vector3(1.05f, pier, 1.1f));
                     }
                     var upper = new[] { rotation * new Vector3(bridgeX, deck + .05f, -4.5f), rotation * new Vector3(bridgeX, deck + .05f, 4.5f) };
+                    Block("Canopy Bypass Cover", new Vector3(bridgeX - 1.45f, .75f, -4.8f), new Vector3(1.2f, 1.5f, 3.2f));
+                    Block("Canopy Bypass Cover", new Vector3(bridgeX + 1.45f, .75f, 4.8f), new Vector3(1.2f, 1.5f, 3.2f));
                     Spawn(EnemyRole.Sniper, bridgeX, 4.5f, y: deck + .05f, patrol: upper);
                     Spawn(EnemyRole.Rifleman, bridgeX, -4.5f, y: deck + .05f, patrol: upper);
                     Spawn(EnemyRole.Flanker, -side * 10, 1);
@@ -155,16 +158,19 @@ namespace FPSGame
                     Spawn(alternateSquad ? EnemyRole.Rifleman : EnemyRole.Flanker, -side * 7, 13);
                     break;
                 case RoomTemplate.AshBastion:
+                    room.CombatHint = "암반 뒤로 이동해 사격 진지 측면으로 접근";
                     Block("Basalt Battery", new Vector3(0, .9f, 3.5f), new Vector3(12, 1.8f, 6));
                     RampTo(new Vector3(0, 0, 9.15f), 1.8f, 5.5f, 4.5f, true);
-                    Rock(new Vector3(-10, 0, -7), new Vector3(6, 3.8f, 4), -17);
-                    Rock(new Vector3(11, 0, 6), new Vector3(7, 3.4f, 4), 20);
+                    RampTo(new Vector3(side * 8.75f, 0, 3.5f), 1.8f, 5.5f, 3.6f, false, -side * 90);
+                    Rock(new Vector3(side * 10, 0, -7), new Vector3(6, 3.8f, 4), -17);
+                    Rock(new Vector3(-side * 11, 0, 6), new Vector3(7, 3.4f, 4), 20);
+                    Block("Battery Side Cover", new Vector3(side * 12.3f, .76f, -2), new Vector3(4.5f, 1.52f, 1.1f));
                     var battery = new[] { rotation * new Vector3(-3.5f, 1.85f, 4), rotation * new Vector3(3.5f, 1.85f, 4) };
                     Spawn(EnemyRole.Sniper, -2, 4, y: 1.85f, patrol: battery);
-                    Spawn(EnemyRole.Flanker, 10, -6);
-                    Spawn(EnemyRole.Shield, -8, 5);
-                    Spawn(EnemyRole.Rifleman, -9, 10);
-                    Spawn(alternateSquad ? EnemyRole.Rifleman : EnemyRole.Skirmisher, 9, 11);
+                    Spawn(EnemyRole.Flanker, -side * 10, -6);
+                    Spawn(EnemyRole.Shield, -side * 8, -2);
+                    Spawn(EnemyRole.Rifleman, -9, 12);
+                    Spawn(alternateSquad ? EnemyRole.Rifleman : EnemyRole.Skirmisher, 9, 12);
                     break;
             }
             room.tacticalSpawns = spawns.ToArray();

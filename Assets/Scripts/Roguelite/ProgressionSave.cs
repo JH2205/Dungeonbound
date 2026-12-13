@@ -8,7 +8,7 @@ namespace FPSGame
     public class ProgressionData
     {
         internal const int GoldLimit = 10000000;
-        internal const int CurrentVersion = 4;
+        internal const int CurrentVersion = 5;
         public int version = CurrentVersion;
         public int gold = 100;
         public bool[] ownedWeapons = { true, false, false, false };
@@ -16,7 +16,7 @@ namespace FPSGame
         public int highestClearedDepth;
         public int seenBosses, lastBoss;
         public int ownedModifications;
-        public int[] equippedModifications = new int[3];
+        public int[] equippedModifications = new int[4];
 
     }
 
@@ -52,7 +52,7 @@ namespace FPSGame
                     data.ammoLevel = Mathf.Clamp(data.ammoLevel, 0, 5);
                     data.completedRuns = Mathf.Max(0, data.completedRuns);
                     data.deaths = Mathf.Max(0, data.deaths);
-                    if (data.version < ProgressionData.CurrentVersion)
+                    if (data.version < 4)
                     {
                         var legacy = JsonUtility.FromJson<LegacyDepthProgress>(json);
                         int cleared = Mathf.Clamp(legacy.nextDepth, 1, DungeonLayout.MaxDepth + 1) - 1;
@@ -60,17 +60,22 @@ namespace FPSGame
                     }
                     data.highestClearedDepth = Mathf.Clamp(data.highestClearedDepth, 0, DungeonLayout.MaxDepth);
                     data.version = ProgressionData.CurrentVersion;
-                    if (data.equippedModifications == null || data.equippedModifications.Length != 3)
-                        data.equippedModifications = new int[3];
+                    if (data.equippedModifications?.Length != data.ownedWeapons.Length)
+                    {
+                        // 예전 파일은 산탄총부터 저장한다. 권총 칸을 첫 번째로 추가한다.
+                        var previous = data.equippedModifications;
+                        data.equippedModifications = new int[data.ownedWeapons.Length];
+                        if (previous?.Length == 3) Array.Copy(previous, 0, data.equippedModifications, 1, previous.Length);
+                    }
                     int validMods = 0;
-                    for (int weapon = 1; weapon <= 3; weapon++)
+                    for (int weapon = 0; weapon < data.ownedWeapons.Length; weapon++)
                     {
                         int first = (int)WeaponModifications.Option(weapon, 0);
                         int second = (int)WeaponModifications.Option(weapon, 1);
                         if (data.ownedWeapons[weapon]) validMods |= (1 << first) | (1 << second);
-                        int mod = data.equippedModifications[weapon - 1];
+                        int mod = data.equippedModifications[weapon];
                         if ((mod != first && mod != second) || (data.ownedModifications & (1 << mod)) == 0
-                            || !data.ownedWeapons[weapon]) data.equippedModifications[weapon - 1] = 0;
+                            || !data.ownedWeapons[weapon]) data.equippedModifications[weapon] = 0;
                     }
                     data.ownedModifications &= validMods;
                     data.seenBosses &= DungeonLayout.AllBossKinds;

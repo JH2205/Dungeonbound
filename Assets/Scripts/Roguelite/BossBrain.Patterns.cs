@@ -12,7 +12,9 @@ namespace FPSGame
         RexFlameBreath, WyvernFireBreath, PlayerPounce, BreakerFissures, FlankSuppressors, MarchingBarrage, FoundryFissures,
         MimicTreasureBurst, AnglerBackwash, TwinScissorCut, TwinBoltTrap, GhostEncirclement,
         MimicCoinTraps, ShieldPress, RicochetShot, AlternatingBarrage, AnglerSuction, TwinRelay,
-        GhostSoulBind, WyvernWingGust, FoundryOverload, RexFireHunt
+        GhostSoulBind, WyvernWingGust, FoundryOverload, RexFireHunt,
+        MimicLastStand, EnforcerLastStand, MarksmanLastStand, BombardierLastStand, AnglerLastStand,
+        TwinLastStand, GhostLastStand, WyvernLastStand, ColossusLastStand, RexLastStand
     }
 
     public partial class BossBrain

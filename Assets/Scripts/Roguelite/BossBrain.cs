@@ -176,7 +176,10 @@ namespace FPSGame
             aimingWeapon = false;
             weaponRecoil = 0;
             CounterOpen = false;
+            FinalStandActive = false;
+            finaleInvulnerable = false;
             if (ghostDecoys != null) ShowGhostDecoys(false);
+            if (ghostRenderers != null) foreach (var renderer in ghostRenderers) renderer.enabled = true;
             if (flightAnimation != null) flightAnimation.Stop();
             if (colossusChest != null) CloseColossusWeakPoints();
             if (weapon != null && weapon.muzzleFlashLight != null) weapon.muzzleFlashLight.enabled = false;
@@ -185,7 +188,7 @@ namespace FPSGame
                 sight.enabled = false;
                 sight.positionCount = 2;
             }
-            if (shieldPlate != null) shieldPlate.SetActive(false);
+            HideGatekeeperShield();
             twinRelayReady = false;
             ReleaseTwinRelay();
             StopMoving();
@@ -199,6 +202,7 @@ namespace FPSGame
             yield return new WaitForSeconds(.48f);
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
+                if (FinalStandDue) { yield return LastStand(); continue; }
                 if (PhaseTwo && !phaseTwoAnnounced)
                 {
                     phaseTwoAnnounced = true;
@@ -324,7 +328,7 @@ namespace FPSGame
             Warn(title);
             aimingWeapon = true;
             lockedAim = Player.AimPoint;
-            bool sniper = CurrentPattern == BossPattern.Snipe || CurrentPattern == BossPattern.DoubleSnipe;
+            bool sniper = CurrentPattern is BossPattern.Snipe or BossPattern.DoubleSnipe or BossPattern.MarksmanLastStand;
             Encounter.Game.Sound.PlayAt(sniper ? DungeonSound.SnipeWarning : DungeonSound.BossAim, Muzzle, .72f,
                 92, sniper ? .92f : 1, 62);
             agent.updateRotation = false;
@@ -355,12 +359,13 @@ namespace FPSGame
             if (Time.time - lastSound < .04f) return;
             lastSound = Time.time; flashUntil = Time.time + .06f;
             if (lob) Encounter.Game.Sound.PlayAt(DungeonSound.BossLob, Muzzle, .75f, 87, 1, 96);
-            else if (AudioReady) weapon.audioSource.PlayOneShot(weapon.shotSound, .65f);
+            else if (AudioReady) weapon.audioSource.PlayOneShot(weapon.shotSound, .65f * RogueOptions.Effects);
             weaponRecoil = 5;
         }
         void OnDestroy()
         {
             if (sightMaterial != null) Destroy(sightMaterial);
+            if (shieldMesh != null) Destroy(shieldMesh);
             if (colossusGlow != null) Destroy(colossusGlow);
             if (flameMaterial != null) Destroy(flameMaterial);
             if (flameTexture != null) Destroy(flameTexture);

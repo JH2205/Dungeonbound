@@ -6,6 +6,223 @@ using UnityEngine.InputSystem;
 
 public partial class AdvancedDungeonTestRunner
 {
+    static void FinishBossForValidation(BossHealth health)
+    {
+        // 보상·이동문 검사는 발악이 이미 지난 상태에서 시작한다.
+        var actor = health.GetComponent<BossBrain>();
+        const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        typeof(BossBrain).GetField("finaleSpent", fields).SetValue(actor, true);
+        typeof(BossBrain).GetField("finaleInvulnerable", fields).SetValue(actor, false);
+        health.TakeDamage(100000);
+    }
+
+    IEnumerator TestBossLastStands()
+    {
+        BossPattern[] patterns =
+        {
+            BossPattern.MimicLastStand, BossPattern.EnforcerLastStand, BossPattern.MarksmanLastStand,
+            BossPattern.BombardierLastStand, BossPattern.AnglerLastStand, BossPattern.TwinLastStand,
+            BossPattern.GhostLastStand, BossPattern.WyvernLastStand, BossPattern.ColossusLastStand, BossPattern.RexLastStand
+        };
+        float[] minimumDuration = { 6.8f, 4.4f, 5.2f, 7.5f, 7.5f, 3.8f, 5.7f, 10.5f, 10.4f, 8.7f };
+        for (int depth = 1; depth <= patterns.Length; depth++)
+        {
+            Game.DepthOverride = depth;
+            yield return PrepareBossArena(101);
+            var encounter = Game.generator.Boss;
+            encounter.BeginIntro();
+            if (depth is 9 or 10) yield return CheckLargeBossArrival(encounter);
+            else encounter.CompleteIntro();
+            Check(encounter.State == BossEncounterState.Fighting, $"Depth {depth} enters real boss combat");
+            Game.ui.Notify("");
+            Game.player.maxHealth = Game.player.currentHealth = 2500;
+            var actor = encounter.Actor;
+            var health = encounter.Health;
+            if (depth == 10)
+            {
+                CheckRexBodyShots(encounter);
+                CheckRexFrenzyThreshold(actor);
+            }
+
+            if (encounter.SecondaryActor != null)
+            {
+                actor = encounter.SecondaryActor;
+                encounter.Health.TakeDamage(100000);
+                Check(encounter.Health.Dead && actor.TwinEnraged && !actor.FinalStandInvulnerable,
+                    "The surviving twin enrages immediately when its partner falls");
+                health = actor.health;
+            }
+
+            health.TakeDamage(100000);
+            Check(!health.Dead && health.Current <= health.Maximum * .11f,
+                $"{encounter.BossName} cannot skip the last stand with one large hit");
+            float deadline = Time.time + 16;
+            while (actor.CurrentPattern != patterns[depth - 1] && Time.time < deadline) yield return null;
+            Check(actor.CurrentPattern == patterns[depth - 1], $"{encounter.BossName} runs its own final pattern");
+            float beganAt = Time.time;
+            yield return null;
+            if (depth == 2)
+            {
+                var shield = actor.transform.Find("Gatekeeper Shield");
+                Check(shield != null && shield.gameObject.activeInHierarchy && shield.GetComponent<Collider>() == null
+                    && !actor.weapon.gameObject.activeSelf
+                    && shield.GetComponentsInChildren<MeshFilter>().Any(part => part.sharedMesh.name == "Forged Kite Shield"),
+                    "The gatekeeper raises a forged shield with a pointed profile and a metal face");
+                var point = actor.transform.position + actor.transform.forward * 8;
+                Move(point, Quaternion.LookRotation(-actor.transform.forward).eulerAngles.y);
+                Game.player.playerCamera.rotation = Quaternion.LookRotation(shield.position - Game.player.playerCamera.position);
+                Capture("gatekeeper-shield", 1280, 720);
+            }
+            bool immune = depth is 1 or 4 or 5 or 7 or 8 or 9;
+            var hud = GameObject.Find("Boss HUD")?.transform;
+            var caption = hud?.Find("Boss Name").GetComponent<TMPro.TMP_Text>();
+            var immunity = hud?.Find("Boss Immunity").GetComponent<TMPro.TMP_Text>();
+            Check(caption != null && caption.text == encounter.BossName && immunity != null
+                && immunity.text == "무적" && immunity.gameObject.activeInHierarchy == immune && GameObject.Find("Notification") == null,
+                $"{encounter.BossName} shows the immunity label only when invulnerable, with no phase banner");
+            float before = health.Current;
+            health.TakeDamage(25);
+            Check(immune ? !health.CanReceiveDamage && health.Current == before : health.Current < before,
+                $"{encounter.BossName} {(immune ? "blocks shots during its survival interval" : "remains damageable during its boosted attack")}");
+
+            if (depth == 6)
+            {
+                int shots = actor.ShotsFired;
+                int attacks = actor.AttacksCompleted;
+                deadline = Time.time + 13;
+                while (actor.AttacksCompleted == attacks && Time.time < deadline) yield return null;
+                Check(actor.TwinEnraged && actor.AttacksCompleted > attacks && actor.ShotsFired > shots,
+                    "The ivory twin performs the empowered combo and stays enraged");
+            }
+            else
+            {
+                bool danger = false, fallingMeteor = false;
+                bool badgeClearedDuringAttack = false;
+                deadline = Time.time + 21;
+                while (actor.FinalStandActive && Time.time < deadline)
+                {
+                    danger |= encounter.Pool.ActiveZones > 0 || encounter.Pool.ActiveShots > 0;
+                    badgeClearedDuringAttack |= !actor.FinalStandInvulnerable && !immunity.gameObject.activeInHierarchy;
+                    if (depth == 9 && !fallingMeteor)
+                    {
+                        fallingMeteor = encounter.Pool.GetComponentsInChildren<Transform>()
+                            .Any(part => part.name == "Pooled Boss Grenade" && part.localScale.x > 1 && part.position.y is > 4 and < 14);
+                        if (fallingMeteor) Capture("colossus-last-stand", 1280, 720);
+                    }
+                    yield return null;
+                }
+                Check(danger && !actor.FinalStandActive && health.CanReceiveDamage,
+                    $"{encounter.BossName} telegraphs danger and becomes punishable afterwards");
+                if (depth is 8 or 9) Check(badgeClearedDuringAttack,
+                    $"{encounter.BossName} clears the immunity label before its follow-up finishes");
+                if (depth == 9) Check(fallingMeteor, "The colossus casts visible falling meteors from the attack pool");
+                if (depth == 10) Check(actor.RexFrenzy, "The tyrannosaur stays in its fire frenzy afterwards");
+            }
+
+            float duration = Time.time - beganAt;
+            Check(duration >= minimumDuration[depth - 1], $"{encounter.BossName} final sequence lasts {duration:F2}s");
+            yield return null;
+            Check(caption != null && caption.text == encounter.BossName && !immunity.gameObject.activeInHierarchy
+                && GameObject.Find("Notification") == null,
+                $"{encounter.BossName} shows no status after its final attack");
+            health.TakeDamage(100000);
+            yield return null; yield return null;
+            Check(encounter.State == BossEncounterState.Victory && encounter.Pool.ActiveShots == 0 && encounter.Pool.ActiveZones == 0,
+                "Victory still clears every active attack after the final phase");
+            Game.ReturnToHub();
+        }
+
+        yield return PrepareBossArena(101);
+        var skipped = Game.generator.Boss;
+        skipped.BeginIntro();
+        Keys(Key.Space);
+        float skipDeadline = Time.time + 1.25f;
+        while (skipped.State == BossEncounterState.Intro && Time.time < skipDeadline) yield return null;
+        Keys();
+        Check(skipped.State == BossEncounterState.Fighting && !Game.CinematicActive && skipped.SpawnCount == 1
+            && !skipped.stageGate.activeSelf && skipped.transform.Find("Boss Arrival Dust") == null && skipped.Health.CanReceiveDamage,
+            "Skipping the breach cuts directly to a playable boss fight and clears the barricade");
+        Game.ReturnToHub();
+    }
+
+    IEnumerator CheckLargeBossArrival(BossEncounter encounter)
+    {
+        bool rex = encounter.kind == BossKind.Tyrannosaur;
+        var gate = rex ? encounter.stageGate : null;
+        var initialPieces = rex ? gate.transform.Cast<Transform>().Select(piece => piece.localPosition).ToArray() : null;
+        if (rex) Check(gate.activeInHierarchy && initialPieces.Length == 16, "The final arena starts with an intact stone barricade");
+        while (encounter.State == BossEncounterState.Intro && encounter.IntroElapsed < (rex ? 2.10f : 1.86f)) yield return null;
+        var upper = encounter.Actor.transform.Find("Upper Body");
+        var mask = upper != null ? upper.Find("Stone Mask") : null;
+        var eyes = mask != null ? mask.Cast<Transform>().Where(part => part.name == "Forge Eye").ToArray() : null;
+        Check(encounter.Actor != null && !encounter.Health.CanReceiveDamage && Game.CinematicActive
+            && (rex ? Vector3.Distance(encounter.Actor.transform.position, encounter.stageSpawn.position) < 4
+                : Vector3.Distance(encounter.Actor.transform.position, encounter.fightStart.position) < .05f
+                    && upper.localPosition.y < 3 && eyes.Length == 2 && eyes.All(eye => !eye.gameObject.activeSelf)),
+            $"{encounter.BossName} appears at the start of its entrance movement without starting combat");
+        Capture(rex ? "rex-barricade" : "colossus-seated", 1280, 720);
+
+        while (encounter.State == BossEncounterState.Intro && encounter.IntroElapsed < (rex ? 2.70f : 2.88f)) yield return null;
+        var dust = encounter.transform.Find("Boss Arrival Dust")?.GetComponent<ParticleSystem>();
+        Check(dust != null && dust.particleCount > 0 && encounter.Pool.ActiveZones == 0
+            && (rex ? gate.transform.Cast<Transform>().Where((piece, index) => Vector3.Distance(piece.localPosition, initialPieces[index]) > 1).Count() >= 12
+                : upper.localPosition.y > 3 && eyes.All(eye => eye.gameObject.activeSelf)),
+            $"{encounter.BossName} plays its entrance effect with dust and no attack hitbox");
+        Capture(rex ? "rex-breach" : "colossus-awakening", 1280, 720);
+
+        while (encounter.State == BossEncounterState.Intro) yield return null;
+        yield return null;
+        Check(!Game.CinematicActive && encounter.SpawnCount == 1 && encounter.Health.CanReceiveDamage
+            && Vector3.Distance(encounter.Actor.transform.position, encounter.fightStart.position) < .05f
+            && (rex || Mathf.Approximately(upper.localPosition.y, 5.4f)),
+            $"{encounter.BossName} restores player control at the fight position");
+        Check((!rex || !gate.activeSelf) && encounter.transform.Find("Boss Arrival Dust") == null,
+            $"{encounter.BossName} clears all its temporary entrance effects");
+    }
+
+    void CheckRexBodyShots(BossEncounter encounter)
+    {
+        Game.weapons.EquipImmediately(0);
+        var weapon = Game.weapons.GetCurrentWeapon();
+        var colliders = encounter.Actor.GetComponentsInChildren<CapsuleCollider>();
+        foreach (var sample in new[] { ("Rex Main Torso", -1), ("Rex Chest", 1), ("Rex Belly", 1), ("Rex Tail Base", -1) })
+        {
+            var collider = colliders.Single(part => part.name == sample.Item1);
+            Vector3 target = collider.bounds.center;
+            Vector3 side = encounter.Actor.transform.right * sample.Item2;
+            Vector3 foot = target + side * 11;
+            foot.y = encounter.fightStart.position.y + .06f;
+            Move(foot, Quaternion.LookRotation(-side).eulerAngles.y);
+            weapon.ResetAmmo();
+            var camera = Game.player.playerCamera;
+            camera.rotation = Quaternion.LookRotation(target - camera.position);
+            float health = encounter.Health.Current;
+            Check(weapon.Fire() && encounter.Health.Current < health, $"A real side shot damages the tyrannosaur at {sample.Item1}");
+        }
+        Move(encounter.playerStart.position, encounter.facing.eulerAngles.y);
+    }
+
+    void CheckRexFrenzyThreshold(BossBrain actor)
+    {
+        var health = actor.health;
+        var skin = actor.GetComponentsInChildren<Renderer>().First(part => part.sharedMaterials.Any(material => material.name == "Green"));
+        int materialIndex = System.Array.FindIndex(skin.sharedMaterials, material => material.name == "Green");
+        int baseColor = Shader.PropertyToID("baseColorFactor");
+        var properties = new MaterialPropertyBlock();
+
+        health.TakeDamage((health.Current - health.Maximum * .501f) / .83f);
+        Check(!actor.RexFrenzy && !actor.PhaseTwo, "The tyrannosaur stays calm just above half health");
+        skin.GetPropertyBlock(properties, materialIndex);
+        Color calm = properties.GetColor(baseColor);
+
+        health.TakeDamage((health.Current - health.Maximum * .499f) / .83f);
+        skin.GetPropertyBlock(properties, materialIndex);
+        Color enraged = properties.GetColor(baseColor);
+        Check(actor.RexFrenzy && actor.PhaseTwo && enraged.r > calm.r && enraged.g < calm.g
+            && !actor.FinalStandDue && !actor.FinalStandActive,
+            "Crossing half health instantly turns the tyrannosaur red and enrages it without triggering its final sequence");
+    }
+
     IEnumerator TestMimicEntranceWalk()
     {
         Game.DepthOverride = 1;
@@ -147,7 +364,7 @@ public partial class AdvancedDungeonTestRunner
         var secondDirection = actor.transform.forward;
         var directionToPlayer = Vector3.ProjectOnPlane(Game.player.transform.position - actor.transform.position, Vector3.up);
         Check(Vector3.Angle(secondDirection, directionToPlayer) < 20, "The second charge faces the player's new position");
-        actor.health.TakeDamage(100000);
+        FinishBossForValidation(actor.health);
         deadline = Time.time + 7;
         while (!Game.CanChooseExit && Time.time < deadline) yield return null;
         Check(Game.CanChooseExit && encounter.room.Cleared, "Defeating the revised Mimic opens the normal exit");
@@ -282,7 +499,7 @@ public partial class AdvancedDungeonTestRunner
             && Vector3.Distance(whiteStart, white.transform.position) > 6 && whiteClearance >= white.agent.radius - .08f,
             $"Both twins get past their cover with room for their bodies (minimum clearance {redClearance:F2} m and {whiteClearance:F2} m)");
 
-        white.health.TakeDamage(100000);
+        FinishBossForValidation(white.health);
         yield return null;
         Check(arena.State == BossEncounterState.Fighting && !white.agent.enabled && red.agent.isOnNavMesh,
             "A fallen twin stops occupying the remaining twin's path");
@@ -299,7 +516,7 @@ public partial class AdvancedDungeonTestRunner
         Check(red.AttacksCompleted >= 3 && Vector3.Distance(red.transform.position, dashTarget) < 3,
             "The red twin still moves forward during its blade dash");
 
-        red.health.TakeDamage(100000);
+        FinishBossForValidation(red.health);
         deadline = Time.time + 7;
         while (!Game.CanChooseExit && Time.time < deadline) yield return null;
         Check(Game.CanChooseExit && arena.Pool.ActiveZones == 0 && !red.agent.enabled
@@ -399,7 +616,7 @@ public partial class AdvancedDungeonTestRunner
                 while (ivory.ShotsFired == 0 && Time.time < timeout) yield return null;
                 Check(ivory.ShotsFired > 0 && actor.ShotsFired == 0, "The ivory twin follows with a crossbow volley");
                 int before = Game.RunGold;
-                actor.health.TakeDamage(100000);
+                FinishBossForValidation(actor.health);
                 yield return null;
                 Check(encounter.State == BossEncounterState.Fighting && !encounter.room.Cleared && Game.RunGold == before,
                     "Defeating one twin does not clear the room or pay the reward");
@@ -407,9 +624,9 @@ public partial class AdvancedDungeonTestRunner
                 while (ivory.AttacksCompleted < 2 && Time.time < timeout) yield return null;
                 Check(ivory.AttacksCompleted >= 2 && ivory.GetComponentsInChildren<Transform>().Any(t => t.name == "Knife"),
                     "The surviving ivory twin takes up the crimson twin's knife");
-                ivory.health.TakeDamage(100000);
+                FinishBossForValidation(ivory.health);
             }
-            else actor.health.TakeDamage(100000);
+            else FinishBossForValidation(actor.health);
 
             timeout = Time.time + 7;
             while (!Game.CanChooseExit && Time.time < timeout) yield return null;

@@ -22,14 +22,12 @@ namespace FPSGame
         Button closeButton;
         Button[] depthButtons, menuActions;
         TextMeshProUGUI[] depthStatuses;
-        TextMeshProUGUI location, objective, wallet, vitality, prompt, toast, panelTitle, panelInfo, menuNotice;
+        TextMeshProUGUI wallet, vitality, prompt, toast, panelTitle, panelInfo, menuNotice;
         Slider staminaBar;
         TextMeshProUGUI[] buttonLabels;
         float toastUntil;
-        (bool hub, int depth, DungeonRegion region) lastLocation;
+        string noticeMessage = "", noticePanel = "";
         (int current, float maximum) lastHealth = (-1, -1);
-        (bool hub, int unlock, DungeonRoom room, bool cleared, int remaining, int wave, int runGold,
-            ExpeditionReward relic, bool dodgeRound) lastObjective;
         int lastWallet = -1;
         Color gold = new Color(.98f, .76f, .35f);
         Color muted = new Color(.64f, .73f, .8f);
@@ -47,15 +45,8 @@ namespace FPSGame
             scaler.matchWidthOrHeight = .5f;
             var rect = root.GetComponent<RectTransform>();
             BuildHudPlates(rect);
-            location = Label(rect, "", new Vector2(37, -24), new Vector2(450, 42), 27, new Vector2(0, 1));
-            location.fontStyle = FontStyles.Bold;
-            location.color = gold;
-            objective = Label(rect, "", new Vector2(37, -79), new Vector2(452, 67), 17, new Vector2(0, 1), TextAlignmentOptions.TopLeft);
-            objective.color = muted;
             wallet = Label(rect, "", new Vector2(-38, -23), new Vector2(143, 42), 25, new Vector2(1, 1), TextAlignmentOptions.Right);
-            wallet.enableAutoSizing = true;
-            wallet.fontSizeMin = 15;
-            wallet.fontSizeMax = 25;
+            FitSingleLine(wallet, 16);
             wallet.color = gold;
             BuildMapHUD(rect);
             gameManager.healthSlider = BuildMeter(rect, "Health Gauge", BottomHudMargin + 40, new Color(.28f, .76f, .58f));
@@ -71,14 +62,24 @@ namespace FPSGame
             weapons.ammoText.fontSizeMax = 31;
             weapons.weaponNameText = Label(rect, "", new Vector2(-38, BottomHudMargin + 4), new Vector2(218, 30), 18, new Vector2(1, 0), TextAlignmentOptions.Right);
             weapons.weaponNameText.color = muted;
-            var promptPlate = Plate(rect, new Vector2(0, 145), new Vector2(540, 47), new Vector2(.5f, 0), PanelInk, CopperEdge);
-            prompt = Label(promptPlate, "", Vector2.zero, Vector2.zero, 20, new Vector2(.5f, .5f));
-            Stretch(prompt.rectTransform, 12);
-            prompt.alignment = TextAlignmentOptions.Center;
+            BuildRoomBanner(rect);
+            var promptPlate = Plate(rect, new Vector2(0, 148), new Vector2(540, 62), new Vector2(.5f, 0), PanelInk, CopperEdge);
+            promptPlate.name = "Interaction Prompt";
+            prompt = Label(promptPlate, "", Vector2.zero, Vector2.zero, 30, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
+            Stretch(prompt.rectTransform, 10);
+            prompt.fontStyle = FontStyles.Bold;
             prompt.color = gold;
             promptPlate.gameObject.SetActive(false);
-            var notice = Plate(rect, new Vector2(0, -164), new Vector2(630, 42), new Vector2(.5f, 1), PanelInk, Edge);
-            toast = Label(notice, "", Vector2.zero, notice.sizeDelta, 18, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
+            var notice = Plate(rect, new Vector2(0, -108), new Vector2(MaxNoticeWidth, 59), new Vector2(.5f, 1), PanelInk, Edge);
+            toast = Label(notice, "", Vector2.zero, Vector2.zero, 27, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
+            toast.enableAutoSizing = true;
+            toast.fontSizeMin = 21;
+            toast.fontSizeMax = 27;
+            toast.textWrappingMode = TextWrappingModes.NoWrap;
+            toast.rectTransform.anchorMin = Vector2.zero;
+            toast.rectTransform.anchorMax = Vector2.one;
+            toast.rectTransform.offsetMin = new Vector2(22, 9);
+            toast.rectTransform.offsetMax = new Vector2(-22, -9);
             toast.name = "Notification";
             notice.gameObject.SetActive(false);
             Label(rect, "+", Vector2.zero, new Vector2(30, 30), 23, new Vector2(.5f, .5f), TextAlignmentOptions.Center).color = new Color(1, 1, 1, .8f);
@@ -88,6 +89,7 @@ namespace FPSGame
             var hit = Label(rect, "×", Vector2.zero, new Vector2(50, 50), 38, new Vector2(.5f, .5f), TextAlignmentOptions.Center);
             gameManager.hitmarkerCanvasGroup = hit.gameObject.AddComponent<CanvasGroup>();
             gameManager.hitmarkerCanvasGroup.alpha = 0;
+            BuildDamageDirection(rect);
 
             var shade = Box(rect, Vector2.zero, Vector2.zero, new Vector2(.5f, .5f), new Color(.015f, .025f, .04f, .82f));
             shade.name = "Menu Shade";
@@ -95,12 +97,19 @@ namespace FPSGame
             shade.GetComponent<Image>().raycastTarget = true;
             panel = Plate(shade, Vector2.zero, new Vector2(820, 620), new Vector2(.5f, .5f), PanelInk, new Color(.83f, .73f, .57f, .92f));
             panel.name = "Menu Frame";
-            panelTitle = Label(panel, "", new Vector2(43, -28), new Vector2(690, 58), 36, new Vector2(0, 1));
+            panelTitle = Label(panel, "", new Vector2(43, -25), new Vector2(545, 68), 44, new Vector2(0, 1));
+            FitSingleLine(panelTitle, 32);
             panelTitle.fontStyle = FontStyles.Bold;
             panelTitle.color = gold;
-            panelInfo = Label(panel, "", new Vector2(46, -102), new Vector2(720, 68), 19, new Vector2(0, 1), TextAlignmentOptions.TopLeft);
+            panelInfo = Label(panel, "", new Vector2(46, -104), new Vector2(728, 70), 23, new Vector2(0, 1), TextAlignmentOptions.TopLeft);
+            panelInfo.enableAutoSizing = true;
+            panelInfo.fontSizeMin = 19;
+            panelInfo.fontSizeMax = 23;
             panelInfo.color = muted;
-            menuNotice = Label(panel, "", new Vector2(46, 29), new Vector2(535, 42), 16, Vector2.zero);
+            menuNotice = Label(panel, "", new Vector2(46, 29), new Vector2(527, 49), 22, Vector2.zero);
+            menuNotice.enableAutoSizing = true;
+            menuNotice.fontSizeMin = 18;
+            menuNotice.fontSizeMax = 22;
             menuNotice.name = "Menu Notice";
             menuNotice.color = gold;
             menuActions = new Button[3];
@@ -110,15 +119,16 @@ namespace FPSGame
                 int index = i;
                 var row = Plate(panel, new Vector2(46, -189 - i * 97), new Vector2(728, 82), Vector2.up, RowInk, new Color(.57f, .64f, .70f, .60f));
                 var button = MenuButton(row, () => Choose(index));
-                buttonLabels[i] = Label(row, "", new Vector2(22, 0), new Vector2(685, 77), 20, new Vector2(0, .5f));
+                buttonLabels[i] = Label(row, "", new Vector2(22, 0), new Vector2(684, 77), 26, new Vector2(0, .5f));
                 menuActions[i] = button;
             }
             BuildDepthGrid();
-            var closeRect = Box(panel, new Vector2(-42, 29), new Vector2(159, 42), Vector2.right, RowInk);
+            var closeRect = Box(panel, new Vector2(-42, 29), new Vector2(170, 46), Vector2.right, RowInk);
             closeButton = MenuButton(closeRect, CancelPanel);
             Art(closeRect, "button_grey_close", new Vector2(12, 0), new Vector2(35, 17), new Vector2(0, .5f), Color.white);
-            Label(closeRect, "닫기  /  ESC", new Vector2(-12, 0), new Vector2(101, 40), 16, new Vector2(1, .5f), TextAlignmentOptions.Right).color = muted;
+            Label(closeRect, "닫기  /  ESC", new Vector2(-12, 0), new Vector2(109, 42), 19, new Vector2(1, .5f), TextAlignmentOptions.Right).color = muted;
             BuildArmory();
+            BuildOptions();
             HidePanel();
             BuildBossHUD(rect);
             if (FindFirstObjectByType<EventSystem>() == null)
@@ -132,18 +142,12 @@ namespace FPSGame
         {
             if (Game == null || Game.Progress == null) return;
             UpdateBossHUD();
-            bool hub = Game.State == ExpeditionState.Hub;
-            var locationState = (hub, Game.Depth, Game.generator.Region);
-            if (locationState != lastLocation)
-            {
-                lastLocation = locationState;
-                location.text = hub ? DungeonNames.Hub : (Game.generator.Layout?.RegionName ?? DungeonNames.Ruins)
-                    + "  /  깊이 " + Game.Depth + " / " + DungeonLayout.MaxDepth;
-            }
+            RefreshRunGold();
+            UpdateRoomBanner();
             if (lastWallet != Game.Progress.gold)
             {
                 lastWallet = Game.Progress.gold;
-                wallet.text = lastWallet + " 골드";
+                wallet.text = $"{lastWallet:N0} 골드";
             }
             var player = Game.player;
             var health = (current: Mathf.CeilToInt(player.currentHealth), maximum: player.maxHealth);
@@ -154,43 +158,18 @@ namespace FPSGame
             }
             staminaBar.value = player.CurrentStamina / Mathf.Max(1, player.maxStamina);
             RefreshHudWeapon();
-            UpdateObjective(hub);
-            if (Time.unscaledTime > toastUntil && toast.text.Length != 0) Notify("");
+            UpdateDamageDirection();
+            if (Time.unscaledTime > toastUntil && noticeMessage.Length != 0) Notify("");
             if ((OpenPanel is "shop" or "upgrades" or WeaponWorkbench) && lastMenuGold != Game.Progress.gold) RefreshPanel();
-        }
-
-        void UpdateObjective(bool hub)
-        {
-            DungeonRoom room = !hub && Game.ActiveRoomIndex >= 0 ? Game.rooms[Game.ActiveRoomIndex] : null;
-            var status = (hub, Game.UnlockedDepth, room, room != null && room.Cleared, room != null ? room.AliveCount : 0,
-                room != null ? room.WaveNumber : 0, Game.RunGold, Game.ActiveRelic, Game.DodgeRoundReady);
-            if (status == lastObjective) return;
-            lastObjective = status;
-            if (hub)
-                objective.text = "입장 가능 · 깊이 " + (Game.UnlockedDepth == 1 ? "1" : "1~" + Game.UnlockedDepth)
-                    + $"\n{DungeonNames.Armory} · {DungeonNames.Workshop} · {DungeonNames.Entrance}";
-            else if (room != null)
-            {
-                string roomStatus = room.template switch
-                {
-                    RoomTemplate.Arrival => room.displayName + " · 통로를 지나면 전투 시작",
-                    RoomTemplate.Antechamber => room.displayName + " · 봉인 장치에서 E",
-                    RoomTemplate.BossArena => room.Cleared ? room.displayName + " · 이동문 이용" : room.displayName,
-                    _ when room.rewardRoom && room.Cleared => room.displayName + " · 상자에서 보상 하나 선택",
-                    _ => room.displayName + "  ·  " + room.Objective
-                };
-                string text = roomStatus + "\n미정산 골드  +" + Game.RunGold + "  ·  이동문에서 정산";
-                if (Game.ActiveRelic != ExpeditionReward.None)
-                    text += "\n유물 · " + ExpeditionRewards.Title(Game.ActiveRelic) + (Game.DodgeRoundReady ? "   강화탄 준비" : "");
-                objective.text = text;
-            }
         }
 
         public void SetPrompt(string value) { if (prompt != null) UpdatePrompt(value); }
         public void Notify(string message)
         {
             if (toast == null) return;
-            toast.text = message;
+            noticeMessage = message;
+            noticePanel = OpenPanel;
+            SetToastText(message);
             toastUntil = Time.unscaledTime + 6;
             RefreshNotice();
         }
@@ -208,6 +187,9 @@ namespace FPSGame
             depthGrid.gameObject.SetActive(selectingDepth);
             foreach (var button in menuActions) { button.gameObject.SetActive(!selectingDepth && mode != WeaponWorkbench); button.interactable = true; }
             SetArmoryMode(mode);
+            optionsButton.gameObject.SetActive(mode == "pause");
+            optionsRoot.gameObject.SetActive(mode == "settings");
+            if (mode == "settings") foreach (var button in menuActions) button.gameObject.SetActive(false);
             Game.SetOverlay(true);
             SetRegularHudVisible(false);
             RefreshNotice();
@@ -249,9 +231,9 @@ namespace FPSGame
                     if (OpenPanel == DepthSelection) Game.BeginExpedition(depth);
                 });
                 string boss = BossEncounter.NameFor(DungeonLayout.BossAtDepth(depth));
-                Label(row, "깊이 " + depth + "  ·  " + boss, new Vector2(16, 0), new Vector2(247, 58), 19,
-                    new Vector2(0, .5f));
-                depthStatuses[i] = Label(row, "", new Vector2(-16, 0), new Vector2(72, 58), 17,
+                FitSingleLine(Label(row, "깊이 " + depth + "  ·  " + boss, new Vector2(16, 0), new Vector2(251, 58), 23,
+                    new Vector2(0, .5f)), 19);
+                depthStatuses[i] = Label(row, "", new Vector2(-16, 0), new Vector2(70, 58), 20,
                     new Vector2(1, .5f), TextAlignmentOptions.Right);
                 depthButtons[i] = button;
             }
@@ -281,14 +263,15 @@ namespace FPSGame
         public void ShowTreasure()
         {
             Game.Sound.Play(DungeonSound.Chest, .57f);
-            Show("treasure", "보상 선택", "세 보상 중 하나를 선택하세요. 새 유물은 현재 유물을 교체합니다.");
+            Show("treasure", "보상 선택", RelicsSummary());
             for (int i = 0; i < ActionButtons.Length; i++)
             {
                 bool available = i < Game.TreasureChoices.Length;
                 ActionButtons[i].gameObject.SetActive(available);
                 if (!available) continue;
                 var reward = Game.TreasureChoices[i];
-                buttonLabels[i].text = MenuRow(ExpeditionRewards.Title(reward), ExpeditionRewards.Description(reward, Game.Depth));
+                string slot = ExpeditionRewards.IsSurvivalRelic(reward) ? "생존 유물" : ExpeditionRewards.IsWeaponRelic(reward) ? "무기 유물" : "즉시 보상";
+                buttonLabels[i].text = MenuRow(ExpeditionRewards.Title(reward) + "  ·  " + slot, ExpeditionRewards.Description(reward, Game.Depth));
             }
         }
         public void ShowExpeditionResult(ExpeditionResult result)
@@ -309,15 +292,17 @@ namespace FPSGame
         }
         public void ShowPause()
         {
-            Show("pause", "일시 정지", Game.LastResult);
+            Show("pause", "일시 정지", Game.IsPlaying ? RelicsSummary() : Game.LastResult);
             buttonLabels[0].text = MenuRow("계속하기");
-            buttonLabels[1].text = MenuRow("거점으로 귀환", "이번 탐험에서 번 " + Game.RunGold + "골드 포기");
+            buttonLabels[1].text = MenuRow("거점으로 귀환", Game.RunGold > 0 ? $"미정산 골드 {Game.RunGold:N0} 포기" : "");
             ActionButtons[1].gameObject.SetActive(Game.IsPlaying);
             buttonLabels[2].text = MenuRow("처음부터 시작", "골드·해금 무기·영구 강화를 초기화합니다.");
         }
+        string RelicsSummary() => "무기 유물  " + RelicTitle(Game.WeaponRelic) + "    ·    생존 유물  " + RelicTitle(Game.SurvivalRelic);
+        static string RelicTitle(ExpeditionReward value) => value == ExpeditionReward.None ? "없음" : ExpeditionRewards.Title(value);
         public void ShowDeath()
         {
-            Show("death", "탐험 종료", Game.LastResult + "\n해금한 깊이는 거점에서 다시 선택할 수 있습니다.");
+            Show("death", "탐험 종료", Game.LastResult + "\n보유 골드·장비와 해금한 깊이는 유지됩니다.");
             buttonLabels[0].text = MenuRow("거점으로 돌아가기", "R / ENTER");
             buttonLabels[1].text = MenuRow("처음부터 시작 · 진행 초기화");
             ActionButtons[2].gameObject.SetActive(false);
@@ -332,6 +317,7 @@ namespace FPSGame
         public void CancelPanel()
         {
             if (Game.Generating) return;
+            if (OpenPanel == "settings") { RogueOptions.Save(); ShowPause(); return; }
             if (OpenPanel != "reset" && Game.State != ExpeditionState.Dead) Game.Sound.Play(DungeonSound.MenuClose, .34f);
             if (OpenPanel == "reset") { if (Game.State == ExpeditionState.Dead) ShowDeath(); else ShowPause(); }
             else if (Game.State == ExpeditionState.Dead) Game.ReturnToHub();
@@ -380,7 +366,7 @@ namespace FPSGame
             }
         }
         static string MenuRow(string title, string detail = "") => detail.Length == 0 ? $"<b>{title}</b>"
-            : $"<b>{title}</b>\n<size=16><color=#AABAC9>{detail}</color></size>";
+            : $"<b>{title}</b>\n<size=20><color=#AABAC9>{detail}</color></size>";
 
         void Choose(int index)
         {

@@ -98,6 +98,7 @@ namespace FPSGame
             int secondPhaseAttacks = 0;
             while (!health.Dead && Encounter.State == BossEncounterState.Fighting)
             {
+                if (FinalStandDue) { yield return LastStand(); attacksSinceLanding = 0; continue; }
                 bool enteringPhase = PhaseTwo && !phaseTwoAnnounced;
                 if (!enteringPhase && SignatureDue) yield return FightSignature();
                 else if (PhaseTwo)

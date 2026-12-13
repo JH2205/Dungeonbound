@@ -13,6 +13,8 @@ namespace FPSGame
         public bool rewardRoom;
         public bool EliteReward { get; set; }
         public string displayName;
+        public string CombatHint { get; set; }
+        public string[] WaveHints { get; set; }
         public RoomTemplate template;
         public Vector2 roomSize;
         public int[] connections = System.Array.Empty<int>();
@@ -27,13 +29,12 @@ namespace FPSGame
         public bool Spawning { get; private set; }
         public int WaveNumber { get; private set; }
         public int WaveCount { get; private set; } = 1;
-        public string Objective => Cleared ? "정리 완료" : WaveCount > 1
-            ? $"{WaveNumber}/{WaveCount}차 교전 · 남은 적 {AliveCount}" : "남은 적 " + AliveCount;
         public int AliveCount => enemies.Count + pendingSpawns;
         public float FirstAttackAllowedAt { get; private set; }
         public EnemyAI[] Residents => residentCache;
         public bool SimulationActive { get; private set; }
         public bool CanFight => game != null && game.IsPlaying && Started && !Cleared;
+        internal bool CanAttackPlayer => CanFight && game.ActiveRoomIndex == roomIndex;
         public bool CanNoticePlayer => CanFight
             && Mathf.Abs(game.player.transform.position.x - transform.position.x) <= roomSize.x / 2 + 6
             && Mathf.Abs(game.player.transform.position.z - transform.position.z) <= roomSize.y / 2 + 6;
@@ -43,7 +44,8 @@ namespace FPSGame
         EnemyAI[] residentCache = System.Array.Empty<EnemyAI>();
         readonly Dictionary<EnemyAI, float> attacks = new Dictionary<EnemyAI, float>();
         readonly List<EnemyAI> expiredAttacks = new List<EnemyAI>();
-        float nextAttackOpening;
+        EnemyAI focusedAttacker, pendingFocus;
+        float nextAttackOpening, pendingFocusUntil;
         RogueliteGame game;
         struct SpawnSite
         {
@@ -78,7 +80,6 @@ namespace FPSGame
                 Cleared = true;
                 if (owner.Depth >= 3 && owner.generator != null)
                     owner.generator.Supply(transform.position + new Vector3(-3, .62f, -1), transform);
-                game.ui.Notify(displayName + " · 상자를 보고 E로 보상을 선택하세요.");
                 return;
             }
             if (spawnPlan == null) PrepareEncounter(owner);
@@ -142,20 +143,25 @@ namespace FPSGame
             reservedSpawnPositions = arrivals.Select(site => site.position).ToArray();
             bool fastEntry = game.player.IsEnteringQuickly;
             FirstAttackAllowedAt = enteredAt + SpawnStagger(arrivals.Length - 1) + EnemyArrivalEffect.AppearanceDelay + (fastEntry ? .72f : .51f);
-            if (WaveCount > 1) game.ui.Notify($"{displayName} · {WaveNumber}차 적 접근");
+            int grenadier = System.Array.FindIndex(arrivals, site => site.marker != null && site.marker.role == EnemyRole.Flanker);
+            int gunner = game.Depth >= 2
+                ? System.Array.FindIndex(arrivals, site => site.marker != null && site.marker.role == EnemyRole.Rifleman) : -1;
+            if (WaveCount > 1) game.ui.Notify(WaveHints != null && WaveNumber <= WaveHints.Length
+                ? $"{WaveNumber}차 · {WaveHints[WaveNumber - 1]}" : $"{WaveNumber}차 적 접근");
             for (int i = 0; i < arrivals.Length; i++)
             {
                 var site = arrivals[i];
                 if (WaveCount > 1 && site.marker != null && IsNearPlayer(site.position, 10)
                     && FindSpawnPosition(site.marker, OtherReservedSites(i), 10, out Vector3 alternate))
                     site.position = reservedSpawnPositions[i] = alternate;
-                StartCoroutine(SpawnWithCue(site, i, material, enteredAt + SpawnStagger(i)));
+                var style = i == grenadier ? EnemyAttackStyle.Grenadier : i == gunner ? EnemyAttackStyle.Gunner : EnemyAttackStyle.Standard;
+                StartCoroutine(SpawnWithCue(site, i, material, enteredAt + SpawnStagger(i), style));
             }
         }
 
         IEnumerable<Vector3> OtherReservedSites(int index) => reservedSpawnPositions.Where((_, i) => i != index);
 
-        IEnumerator SpawnWithCue(SpawnSite site, int index, Material material, float cueAt)
+        IEnumerator SpawnWithCue(SpawnSite site, int index, Material material, float cueAt, EnemyAttackStyle style)
         {
             EnemyRole role = site.marker != null ? site.marker.role : EnemyRole.Rifleman;
             var cue = EnemyArrivalEffect.Play(site.position, arrivalEffects, material, game.ArrivalCue, role, cueAt);
@@ -174,7 +180,7 @@ namespace FPSGame
                 else yield return new WaitForSeconds(.1f);
             }
             if (!game.IsPlaying) yield break;
-            SpawnEnemy(site, index);
+            SpawnEnemy(site, index, style);
             pendingSpawns--;
             Spawning = pendingSpawns > 0;
         }
@@ -195,7 +201,7 @@ namespace FPSGame
             return Mathf.Abs(playerPosition.y - position.y) < 2.2f && HorizontalDistance(playerPosition, position) < distance;
         }
 
-        void SpawnEnemy(SpawnSite site, int index)
+        void SpawnEnemy(SpawnSite site, int index, EnemyAttackStyle style)
         {
             bool tactical = site.marker != null;
             Vector3 direction = (tactical ? transform.position : game.player.transform.position) - site.position;
@@ -210,7 +216,7 @@ namespace FPSGame
                 game.generator.DressRegionalEnemy(enemy, role);
                 if (role == EnemyRole.Shield) enemy.BuildShield(game.generator.palette, game.generator.RegionalShieldMaterial());
                 enemy.ConfigureDungeon(health * ExpeditionBalance.EnemyHealth(game.Depth) * (EliteReward ? 1.22f : 1));
-                enemy.ConfigureTactics(role, transform.position, roomSize, site.marker.positions, game.generator.Region);
+                enemy.ConfigureTactics(role, transform.position, roomSize, site.marker.positions, game.generator.Region, style);
             }
             else enemy.ConfigureDungeon((site.heavy ? 100 : 40) * ExpeditionBalance.EnemyHealth(game.Depth));
             enemy.SetEncounter(this, ExpeditionBalance.EnemyDamage(game.Depth));
@@ -270,23 +276,47 @@ namespace FPSGame
                 if (enemy != source && Vector3.Distance(enemy.transform.position, source.transform.position) <= 12) enemy.ReceiveAlert(position);
         }
 
-        public bool TryBeginAttack(EnemyAI enemy, float duration)
+        public bool TryBeginAttack(EnemyAI enemy, float duration, bool requiresFocus = false)
         {
+            float now = Time.time;
+            if (!CanAttackPlayer || now < FirstAttackAllowedAt) return false;
             expiredAttacks.Clear();
-            foreach (var pair in attacks) if (pair.Key == null || pair.Key.IsDead || pair.Value <= Time.time) expiredAttacks.Add(pair.Key);
+            foreach (var pair in attacks) if (pair.Key == null || pair.Key.IsDead || pair.Value <= now) expiredAttacks.Add(pair.Key);
             foreach (var key in expiredAttacks) attacks.Remove(key);
-            if (!CanFight || Time.time < FirstAttackAllowedAt) return false;
-            if (attacks.ContainsKey(enemy)) { attacks[enemy] = Mathf.Max(attacks[enemy], Time.time + duration); return true; }
-            if (Time.time < nextAttackOpening || attacks.Count >= AttackLimit) return false;
-            attacks[enemy] = Time.time + duration;
-            nextAttackOpening = Time.time + .35f;
+            if (attacks.ContainsKey(enemy)) { attacks[enemy] = Mathf.Max(attacks[enemy], now + duration); return true; }
+            if (focusedAttacker != null && attacks.ContainsKey(focusedAttacker)) return false;
+            if (pendingFocus == null || pendingFocus.IsDead || pendingFocusUntil <= now) pendingFocus = null;
+            // 대기 중인 강한 공격이 있으면 먼저 시작한 짧은 사격까지만 마무리한다.
+            if (requiresFocus && (pendingFocus == null || pendingFocus == enemy))
+            {
+                pendingFocus = enemy;
+                pendingFocusUntil = now + .25f;
+            }
+            if ((pendingFocus != null && pendingFocus != enemy) || now < nextAttackOpening
+                || attacks.Count >= (requiresFocus ? 1 : AttackLimit)) return false;
+            if (requiresFocus)
+            {
+                focusedAttacker = enemy;
+                pendingFocus = null;
+            }
+            attacks[enemy] = now + duration;
+            nextAttackOpening = now + .42f;
             return true;
+        }
+
+        internal void EndAttack(EnemyAI enemy)
+        {
+            if (pendingFocus == enemy) pendingFocus = null;
+            attacks.Remove(enemy);
+            if (focusedAttacker != enemy) return;
+            focusedAttacker = null;
+            nextAttackOpening = Mathf.Max(nextAttackOpening, Time.time + .30f);
         }
 
         void EnemyDied(EnemyAI enemy)
         {
             enemy.Died -= EnemyDied;
-            attacks.Remove(enemy);
+            EndAttack(enemy);
             if (!enemies.Remove(enemy)) return;
             residentCache = enemies.ToArray();
             if (AliveCount > 0) return;

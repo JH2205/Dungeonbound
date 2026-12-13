@@ -50,10 +50,13 @@ namespace FPSGame
         public int RunGold { get; private set; }
         public float TemporaryDamage { get; private set; } = 1;
         public bool TreasureClaimed { get; private set; }
-        public ExpeditionReward ActiveRelic { get; private set; }
+        public ExpeditionReward WeaponRelic { get; private set; }
+        public ExpeditionReward SurvivalRelic { get; private set; }
+        public ExpeditionReward ActiveRelic => WeaponRelic != ExpeditionReward.None ? WeaponRelic : SurvivalRelic;
         public ExpeditionReward[] TreasureChoices { get; private set; } = System.Array.Empty<ExpeditionReward>();
-        public bool DodgeRoundReady => IsPlaying && ActiveRelic == ExpeditionReward.DodgeRound && Time.time < dodgeRoundUntil;
-        public float ReloadDurationMultiplier => IsPlaying && ActiveRelic == ExpeditionReward.FastReload ? .70f : 1;
+        public bool DodgeRoundReady => IsPlaying && WeaponRelic == ExpeditionReward.DodgeRound && Time.time < dodgeRoundUntil;
+        public float ReloadDurationMultiplier => IsPlaying && WeaponRelic == ExpeditionReward.FastReload ? .70f : 1;
+        public float DamageTakenMultiplier => IsPlaying && SurvivalRelic == ExpeditionReward.GuardCharm ? .88f : 1;
         public ExpeditionResult? LastExpeditionResult { get; private set; }
         float dodgeRoundUntil, depthStartedAt;
         int goldBeforeDepth, expeditionMagazineBonus;
@@ -227,8 +230,8 @@ namespace FPSGame
             rooms[ActiveRoomIndex].Begin(this);
             yield return WaitForArrivalView();
             Generating = false;
+            ui.Notify("");
             CloseOverlay();
-            ui.Notify("깊이 " + Depth + " 도착");
         }
 
         IEnumerator WaitForArrivalView()
@@ -286,6 +289,7 @@ namespace FPSGame
         {
             if (!IsPlaying) return;
             AddGold(ExpeditionBalance.KillGold(Depth, score >= 300));
+            if (SurvivalRelic == ExpeditionReward.StaminaOnKill) player.RestoreStamina(12);
         }
 
         // 던전에서 번 골드는 보스 포탈에서 정산하기 전까지 탐험에만 남는다.
@@ -320,7 +324,18 @@ namespace FPSGame
             }
             AddGold(ExpeditionBalance.RoomGold(Depth, room.template) + (room.EliteReward ? 30 : 0));
             Sound.Play(DungeonSound.RoomClear, .53f);
-            ui.Notify(room.EliteReward ? "정예 격파 · 상자가 열렸습니다. 정예 보상 30골드 추가"
+            bool resupply = room.roomIndex == generator.SupplyRoute;
+            if (resupply)
+            {
+                Vector3 position = room.entrances[0].position + Vector3.up * .60f;
+                var pickup = generator.Supply(position, room.transform);
+                pickup.name = "Route Supply";
+                pickup.healthValue = 30;
+                pickup.ammoValue = .35f;
+                pickup.staminaValue = 45;
+                pickup.lifetime = 0;
+            }
+            ui.Notify(resupply ? "전투 완료 · 보급품 지급" : room.EliteReward ? "정예 격파 · 상자가 열렸습니다. 정예 보상 30골드 추가"
                 : "전투 완료 · 문이 열렸습니다. 방 보상을 획득했습니다.");
         }
 
@@ -338,8 +353,12 @@ namespace FPSGame
                     expeditionMagazineBonus += AmmoRoundsPerLevel;
                     ApplyStats(false, loadNewCapacity: true);
                     break;
+                case ExpeditionReward.StaminaOnKill:
+                case ExpeditionReward.GuardCharm:
+                    SurvivalRelic = reward;
+                    break;
                 default:
-                    ActiveRelic = reward;
+                    WeaponRelic = reward;
                     TemporaryDamage = reward == ExpeditionReward.Damage ? 1.25f : 1;
                     dodgeRoundUntil = 0;
                     ApplyStats(false);
@@ -355,7 +374,7 @@ namespace FPSGame
         internal void ArmDodgeRound()
         {
             if (!IsPlaying) return;
-            if (ActiveRelic == ExpeditionReward.DodgeRound) dodgeRoundUntil = Time.time + 2.5f;
+            if (WeaponRelic == ExpeditionReward.DodgeRound) dodgeRoundUntil = Time.time + 2.5f;
             if (ActiveModification(1) == WeaponModification.DodgeChoke) dodgeChokeUntil = Time.time + 2.5f;
         }
 
@@ -374,7 +393,7 @@ namespace FPSGame
         internal float WeakPointMultiplier(WeaponController weapon, WeaponModification mod)
         {
             float optic = mod == WeaponModification.PrecisionOptic ? .35f : 0;
-            float relic = IsPlaying && ActiveRelic == ExpeditionReward.SniperWeakPoint && weapon == weapons.weapons[3] ? .60f : 0;
+            float relic = IsPlaying && WeaponRelic == ExpeditionReward.SniperWeakPoint && weapon == weapons.weapons[3] ? .60f : 0;
             return 1 + optic + relic;
         }
 
@@ -387,7 +406,7 @@ namespace FPSGame
             RunGold = 0;
             Save();
             Sound.Play(DungeonSound.Defeat, .68f);
-            LastResult = "깊이 " + Depth + "에서 쓰러져 이번 탐험에서 번 " + lost + "골드를 잃었습니다.\n기존 보유 골드와 장비는 유지됩니다.";
+            LastResult = $"깊이 {Depth}에서 쓰러졌습니다" + (lost > 0 ? $" · 미정산 골드 {lost:N0} 손실" : ".");
             SetOverlay(true);
             ui.ShowDeath();
         }
@@ -403,15 +422,15 @@ namespace FPSGame
                 ui.ShowSettlementError();
                 return;
             }
-            LastResult = (Depth == DungeonLayout.MaxDepth ? "탐험을 완주해 " : "초소로 귀환해 ")
-                + RunGold + "골드를 정산했습니다.";
+            string result = Depth == DungeonLayout.MaxDepth ? "탐험 완주" : "거점 귀환";
+            LastResult = RunGold > 0 ? $"{result} · {RunGold:N0}골드 정산" : result;
             EnterHub();
         }
 
         public void ReturnToHub()
         {
             if (Generating) return;
-            if (IsPlaying) LastResult = "거점으로 귀환하며 이번 탐험에서 번 " + RunGold + "골드를 포기했습니다.";
+            if (IsPlaying) LastResult = RunGold > 0 ? $"거점 귀환 · 미정산 골드 {RunGold:N0} 포기" : "거점으로 돌아왔습니다.";
             EnterHub();
         }
 
@@ -424,7 +443,7 @@ namespace FPSGame
             TreasureClaimed = false;
             TreasureChoices = System.Array.Empty<ExpeditionReward>();
             TemporaryDamage = 1;
-            ActiveRelic = ExpeditionReward.None;
+            WeaponRelic = SurvivalRelic = ExpeditionReward.None;
             expeditionMagazineBonus = 0;
             dodgeRoundUntil = dodgeChokeUntil = 0;
             CloseOverlay();

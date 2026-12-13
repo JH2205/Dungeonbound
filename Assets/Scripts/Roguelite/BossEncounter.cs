@@ -10,7 +10,7 @@ namespace FPSGame
     public enum BossEncounterState { Ready, Intro, Fighting, Victory, Failed, Cancelled }
 
     // 등장 연출, 전투 시작, 승패와 정리 작업을 한 곳에서 관리
-    public class BossEncounter : MonoBehaviour
+    public partial class BossEncounter : MonoBehaviour
     {
         public DungeonGenerator generator;
         public DungeonRoom room;
@@ -59,7 +59,14 @@ namespace FPSGame
         };
         public float Fade { get; private set; }
         public float IntroElapsed { get; private set; }
-        public float NameReveal => Mathf.SmoothStep(0, 1, Mathf.InverseLerp(2.12f, 2.5f, IntroElapsed));
+        public float NameReveal
+        {
+            get
+            {
+                float start = HasOpenArena ? ArrivalImpactTime + .24f : 2.12f;
+                return Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, start + .38f, IntroElapsed));
+            }
+        }
         public float SkipProgress => Mathf.Clamp01(skipHeld / .4f);
         public int SpawnCount { get; private set; }
         public bool CanEnter => State == BossEncounterState.Ready && Game != null && Game.IsPlaying && !Game.CinematicActive
@@ -180,13 +187,12 @@ namespace FPSGame
                 PlayGateCue(.75f, .70f);
                 Game.Sound.Play(DungeonSound.BossIntro, .53f);
             }
-            float rise = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StageLift, StageWalk, time));
-            if (kind == BossKind.Colossus)
+            if (HasOpenArena)
             {
-                if (Actor != null) Actor.RaiseColossus(Mathf.InverseLerp(StageLift, 4.50f, time));
-                foreach (var light in revealLights) light.intensity = Mathf.Lerp(1.15f, 6.4f, Mathf.Clamp01((time - StageLift) / 2.5f));
+                AnimateArrival(time);
                 return;
             }
+            float rise = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StageLift, StageWalk, time));
             if (stageGate != null) stageGate.transform.position = stageClosed + Vector3.up * (6.24f * rise);
             foreach (var light in revealLights) light.intensity = Mathf.Lerp(1.15f, 6.6f, rise);
             if (Actor == null || time < StageWalk) return;
@@ -237,9 +243,7 @@ namespace FPSGame
             float reveal = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StageLift, revealEnd, time));
             if (HasOpenArena)
             {
-                float subjectDepth = kind == BossKind.Tyrannosaur ? 19 : 0;
-                Vector3 view = Vector3.Lerp(new Vector3(-20, 5.4f, -34), new Vector3(-11.8f, 6, -23), reveal);
-                View(Local(view + Vector3.forward * subjectDepth), Local(new Vector3(0, Mathf.Lerp(4.8f, 8.2f, reveal), subjectDepth)), 64);
+                FrameArrival(time, reveal);
                 return;
             }
             if (kind == BossKind.Anglerfish)
@@ -285,7 +289,8 @@ namespace FPSGame
             innerSeal.SetActive(true);
             foreach (var light in revealLights) light.intensity = 3.5f;
             if (kind == BossKind.Wyvern) Actor.FlyThroughGate(1);
-            else if (kind == BossKind.Colossus) Actor.RaiseColossus(1);
+            else if (kind == BossKind.Colossus) Actor.PresentColossusAwakening(1, 1, true);
+            else if (kind == BossKind.Tyrannosaur) Actor.PresentRexBreach(1, false);
             else if (UsesExpansionActor)
             {
                 Actor.PresentExpansion(1);
@@ -298,6 +303,7 @@ namespace FPSGame
                 Actor.agent.ResetPath();
             }
             Actor.transform.rotation = facing * Quaternion.Euler(0, 180, 0);
+            ClearArrivalDust();
             RestoreView();
             Fade = 0;
             skipHeld = 0;
@@ -334,7 +340,7 @@ namespace FPSGame
         void PlayGateCue(float pitch, float volume)
         {
             gateAudio.pitch = pitch;
-            gateAudio.PlayOneShot(Game.Sound.Clip(DungeonSound.Gate), volume);
+            gateAudio.PlayOneShot(Game.Sound.Clip(DungeonSound.Gate), volume * RogueOptions.Effects);
         }
 
         void LateUpdate()
@@ -392,7 +398,10 @@ namespace FPSGame
             {
                 remaining += SecondaryActor.health.Current;
                 maximum += SecondaryActor.health.Maximum;
+                if (Health.Dead != SecondaryActor.health.Dead)
+                    (Health.Dead ? SecondaryActor : Actor).EnrageTwin();
             }
+            else if (kind == BossKind.Tyrannosaur && Actor.PhaseTwo) Actor.EnrageRex();
             while (supplyStage < 2 && remaining / maximum <= (supplyStage == 0 ? .7f : .35f))
                 DropSupply(supplyStage++);
         }
@@ -413,7 +422,7 @@ namespace FPSGame
             if (gateAudio != null)
             {
                 gateAudio.pitch = 1;
-                gateAudio.PlayOneShot(Game.BossFallCue, .65f);
+                gateAudio.PlayOneShot(Game.BossFallCue, .65f * RogueOptions.Effects);
             }
             float fallDuration = HasOpenArena ? 1.4f : kind == BossKind.Wyvern ? 1.15f : .86f;
             float drop = kind == BossKind.Colossus ? 7 : kind == BossKind.Wyvern ? actor.WyvernFallDistance : kind == BossKind.Twins ? 0 : .95f;
@@ -444,6 +453,8 @@ namespace FPSGame
         public void Cleanup()
         {
             StopAllCoroutines(); StopCombat(); RestoreView(); Fade = 0;
+            ClearArrivalDust();
+            if (kind == BossKind.Tyrannosaur && stageGate != null) stageGate.SetActive(false);
             if (Game != null && Game.CinematicActive) Game.EndCinematic();
             State = BossEncounterState.Cancelled;
             if (Actor != null) { Actor.gameObject.SetActive(false); Destroy(Actor.gameObject); Actor = null; }
@@ -451,6 +462,7 @@ namespace FPSGame
         }
         void OnDestroy()
         {
+            ClearArrivalDust();
             RestoreView();
         }
     }

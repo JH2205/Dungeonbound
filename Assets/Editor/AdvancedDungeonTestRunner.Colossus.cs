@@ -19,8 +19,9 @@ public partial class AdvancedDungeonTestRunner
         arena.BeginIntro();
         Check(arena.Actor == null && arena.State == BossEncounterState.Intro, "The central colossus is summoned by the entrance");
         yield return new WaitForSecondsRealtime(1.4f);
-        Check(arena.Actor != null && arena.Actor.agent == null && arena.Actor.transform.position.y < arena.transform.position.y - 10,
-            "The animated giant starts below the stage and needs no navigation agent");
+        Check(arena.Actor != null && arena.Actor.agent == null && arena.Actor.transform.position == arena.fightStart.position
+            && arena.Actor.transform.Find("Upper Body").localPosition.y < 3,
+            "The giant initially sits at the center and needs no navigation agent");
         yield return new WaitForSecondsRealtime(2.95f);
         Capture("colossus-awakening");
         yield return new WaitForSecondsRealtime(1.1f);
@@ -67,11 +68,11 @@ public partial class AdvancedDungeonTestRunner
         var hud = GameObject.Find("Roguelite HUD");
         var bossHud = hud.transform.Find("Boss HUD");
         var title = bossHud.GetComponentsInChildren<TextMeshProUGUI>().Single();
-        Check(title.text.Contains(arena.BossName) && title.text.Contains("2단계")
+        Check(title.text == arena.BossName
             && Mathf.Approximately(bossHud.GetComponentInChildren<Slider>().value, arena.Health.Current / arena.Health.Maximum)
             && hud.GetComponentsInChildren<TextMeshProUGUI>().All(label => !label.text.Contains("휩쓸기")
                 && !label.text.Contains("기둥이 무너집니다") && !label.text.Contains("공격 예고를 보고")),
-            "The live danger zone remains visible with just the boss name, phase and health on the HUD");
+            "The live danger zone remains visible with just the boss name and health on the HUD");
         camera.rotation = Quaternion.LookRotation(anchor + Vector3.up * 6 - camera.position);
         Capture("colossus-foundry-sweep");
         Move(arena.Local(new Vector3(0, .06f, -48)), arena.facing.eulerAngles.y);
@@ -97,7 +98,7 @@ public partial class AdvancedDungeonTestRunner
         Check(Game.player.currentHealth == afterFirstWave, "A timed Rigidbody jump clears the second shockwave at the foundry edge");
 
         string bossName = arena.BossName;
-        arena.Health.TakeDamage(100000);
+        FinishBossForValidation(arena.Health);
         var portal = Game.returnPortal.GetComponent<ReturnPortalVisual>();
         deadline = Time.realtimeSinceStartup + 4;
         while (!portal.IsReady && Time.realtimeSinceStartup < deadline) yield return null;

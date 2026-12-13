@@ -252,17 +252,31 @@ public partial class AdvancedDungeonTestRunner
         Check(Game.IsPlaying && Game.Depth == 1 && Game.generator.Boss.kind == BossKind.Mimic,
             "Choosing depth one starts a new run with its fixed Mimic boss");
         yield return null;
-        var hudLabels = GameObject.Find("Roguelite HUD").GetComponentsInChildren<TMPro.TMP_Text>();
-        Check(hudLabels.Any(label => label.text.StartsWith(DungeonNames.Ruins, StringComparison.Ordinal))
-            && hudLabels.Any(label => label.text.StartsWith("진입실", StringComparison.Ordinal)),
-            "The first depth displays its new region and entrance names on the HUD");
+        var hud = GameObject.Find("Roguelite HUD").transform;
+        var roomName = hud.Find("Room Announcement/Room Name").GetComponent<TMPro.TMP_Text>();
+        var roomHint = hud.Find("Room Announcement/Room Hint").GetComponent<TMPro.TMP_Text>();
+        var earnedGold = hud.Find("Expedition Gold").GetComponentInChildren<TMPro.TMP_Text>();
+        Check(roomName.gameObject.activeInHierarchy && roomName.text == "진입실" && roomName.fontSize >= 32
+            && roomHint.text.Contains(DungeonNames.Ruins) && roomHint.text.Contains("깊이 1 / 10"),
+            "The entrance and its region appear in a large centered room announcement");
+        Check(earnedGold.gameObject.activeInHierarchy && earnedGold.text == "획득 골드  +0",
+            "The expedition begins with only the earned-gold counter in the upper-left");
+        int bank = Game.Progress.gold;
+        Game.AddGold(7);
+        yield return null;
+        Check(earnedGold.text == "획득 골드  +7" && Game.Progress.gold == bank,
+            "Earned gold updates without changing the bank balance");
+        Capture("arrival-room-hud", 1280, 720);
+        yield return new WaitForSecondsRealtime(3.25f);
+        Check(!roomName.gameObject.activeInHierarchy && earnedGold.gameObject.activeInHierarchy,
+            "The centered room name fades from the HUD while earned gold remains visible");
         yield return ReachBossArena();
         Check(Game.UnlockedDepth == 1 && ProgressionSave.Load().highestClearedDepth == 0,
             "Clearing ordinary rooms does not unlock the next depth");
         var boss = Game.generator.Boss;
         boss.BeginIntro(); boss.CompleteIntro();
         Check(boss.State == BossEncounterState.Fighting && Game.UnlockedDepth == 1, "Entering the boss fight alone unlocks no depth");
-        boss.Health.TakeDamage(100000);
+        FinishBossForValidation(boss.Health);
         yield return null; yield return null;
         Check(Game.UnlockedDepth == 2 && ProgressionSave.Load().highestClearedDepth == 1,
             "Defeating the boss saves the next unlocked depth before using the return portal");
@@ -389,7 +403,7 @@ public partial class AdvancedDungeonTestRunner
         Check(encounter.Actor.PhaseTwo && Object.FindObjectsByType<PickupItem>(FindObjectsSortMode.None).Count(p => p.transform.IsChildOf(encounter.transform)) == 2, "Boss enters phase two and each 70/35-percent supply threshold fires once");
         int balance = Game.Progress.gold;
         int carried = Game.RunGold;
-        encounter.Health.TakeDamage(100000); yield return null; yield return null;
+        FinishBossForValidation(encounter.Health); yield return null; yield return null;
         int reward = ExpeditionBalance.BossGold(Game.Depth);
         Check(encounter.State == BossEncounterState.Victory && Game.Progress.gold == balance && Game.RunGold == carried + reward
             && Game.rooms.Last().Cleared, "Boss defeat adds the reward to the run while leaving banked gold alone");
@@ -477,7 +491,7 @@ public partial class AdvancedDungeonTestRunner
         Move(encounter.playerStart.position); yield return new WaitForSecondsRealtime(.15f); Keys(Key.Space); yield return new WaitForSecondsRealtime(.18f); Keys();
         before = Game.player.currentHealth; encounter.Pool.Danger(ground, 3, .25f, 18, encounter.Pool.NextAttack(), true); yield return new WaitForSecondsRealtime(.3f);
         Check(Game.player.currentHealth == before, "Real Rigidbody jumping clears the low shockwave collision band");
-        balance = Game.Progress.gold; encounter.Health.TakeDamage(100000); Game.player.TakeDamage(100000); yield return null; yield return null;
+        balance = Game.Progress.gold; FinishBossForValidation(encounter.Health); Game.player.TakeDamage(100000); yield return null; yield return null;
         Check(encounter.State == BossEncounterState.Failed && Game.State == ExpeditionState.Dead && Game.Progress.gold == balance
             && Game.RunGold == 0 && !Game.returnPortal.activeSelf, "Same-frame player and boss death resolves as failure without a victory payout");
         Game.ReturnToHub();

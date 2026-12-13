@@ -58,6 +58,7 @@ namespace FPSGame
         private Coroutine reloadRoutine;
         private bool poseCached;
         readonly RaycastHit[] shotHits = new RaycastHit[24];
+        static readonly RaycastHit[] grazeHits = new RaycastHit[32];
 
         void Awake()
         {
@@ -144,7 +145,9 @@ namespace FPSGame
             if (Time.time < nextTimeToFire)
                 return false;
 
-            nextTimeToFire = Time.time + fireRate;
+            var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
+            var mod = expedition != null ? expedition.ActiveModification(this) : WeaponModification.Standard;
+            nextTimeToFire = Time.time + fireRate * WeaponModifications.ShotIntervalScale(mod);
 
             if (isPlayerWeapon)
             {
@@ -161,7 +164,7 @@ namespace FPSGame
             if (audioSource != null && shotSound != null)
             {
                 float mix = DungeonAudio.Current == null ? 1 : isPlayerWeapon ? .65f : .72f;
-                audioSource.PlayOneShot(shotSound, shotVolume * mix);
+                audioSource.PlayOneShot(shotSound, shotVolume * mix * RogueOptions.Effects);
             }
 
             // 플레이어는 카메라 방향, 적은 무기가 향한 방향으로 발사
@@ -179,10 +182,8 @@ namespace FPSGame
                 rayDirection = muzzlePoint != null ? muzzlePoint.forward : transform.forward;
             }
 
-            var expedition = isPlayerWeapon ? RogueliteGame.Instance : null;
             if (expedition != null) expedition.ReportPlayerShot(rayOrigin);
-            var mod = expedition != null ? expedition.ActiveModification(this) : WeaponModification.Standard;
-            float shotDamage = damage * (expedition != null ? expedition.ConsumeShotBonus(mod) : 1);
+            float shotDamage = damage * WeaponModifications.ShotDamageScale(mod) * (expedition != null ? expedition.ConsumeShotBonus(mod) : 1);
             float weakPointMultiplier = expedition != null ? expedition.WeakPointMultiplier(this, mod) : 1;
             float shotSpread = mod == WeaponModification.FocusedChoke ? spreadAngle * .65f : spreadAngle;
 
@@ -209,37 +210,14 @@ namespace FPSGame
                     Vector3 spreadDir = GetDirectionWithSpread(rayDirection, shotSpread);
                     Vector3 targetPoint = rayOrigin + spreadDir * range;
 
-                    // 방 감지 영역과 아이템 트리거는 총알을 막지 않음
-                    int hitCount = Physics.RaycastNonAlloc(rayOrigin, spreadDir, shotHits, range, ~0, QueryTriggerInteraction.Ignore);
-                    var hits = shotHits;
-                    if (hitCount == hits.Length)
+                    bool hitValid = FindShotHit(rayOrigin, spreadDir, range, out var validHit);
+                    RaycastHit graze = default;
+                    bool grazed = isPlayerWeapon && (!hitValid || DamageTargets.Find(validHit.collider) == null)
+                        && FindGraze(rayOrigin, spreadDir, hitValid ? validHit.distance : range, out graze);
+                    if (grazed)
                     {
-                        hits = Physics.RaycastAll(rayOrigin, spreadDir, range, ~0, QueryTriggerInteraction.Ignore);
-                        hitCount = hits.Length;
-                    }
-
-                    bool hitValid = false;
-                    RaycastHit validHit = default;
-                    float nearest = float.PositiveInfinity;
-
-                    var shooterRoot = transform.root;
-                    for (int index = 0; index < hitCount; index++)
-                    {
-                        var h = hits[index];
-                        if (h.distance >= nearest) continue;
-                        if (h.collider.GetComponentInParent<Projectile>() != null) continue;
-                        if (isPlayerWeapon)
-                        {
-                            if (h.collider.GetComponentInParent<PlayerController>() != null || h.collider.transform.IsChildOf(shooterRoot)) continue;
-                        }
-                        else
-                        {
-                            if (h.collider.transform.IsChildOf(shooterRoot) || (DamageTargets.Find(h.collider)?.Team == DamageTeam.Enemy)) continue;
-                        }
-
-                        validHit = h;
+                        validHit = graze;
                         hitValid = true;
-                        nearest = h.distance;
                     }
 
                     if (hitValid)
@@ -250,14 +228,14 @@ namespace FPSGame
 
                         if (isPlayerWeapon)
                         {
-                            if (target is EnemyAI guard && guard.BlocksShot(validHit.collider, rayOrigin))
+                            if (DamageTargets.IsProtected(target) || (target is EnemyAI guard && guard.BlocksShot(validHit.collider, rayOrigin)))
                             {
                                 shieldImpact ??= targetPoint;
                             }
                             else if (target != null && target.Team == DamageTeam.Enemy)
                             {
                                 bool weak = target is ColossusHitZone zone ? zone.IsExposed
-                                    : weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(validHit.collider, validHit.point);
+                                    : !grazed && weakPointMultiplier > 1 && DamageTargets.IsWeakPoint(validHit.collider, validHit.point);
                                 if (!hitAnyEnemy || weak && !hitWeakPoint)
                                 {
                                     enemyImpact = targetPoint;
@@ -273,7 +251,7 @@ namespace FPSGame
                             PlayerController player = validHit.collider.GetComponentInParent<PlayerController>();
                             if (player != null)
                             {
-                                player.TakeDamage(damage);
+                                player.TakeDamage(damage, rayOrigin);
                             }
                         }
 
@@ -290,7 +268,7 @@ namespace FPSGame
                 if (sound != null) sound.EnemyImpact(enemyImpact, hitWeakPoint, armoredImpact);
                 else if (hitSound != null && audioSource != null)
                 {
-                    audioSource.PlayOneShot(hitSound, hitVolume);
+                    audioSource.PlayOneShot(hitSound, hitVolume * RogueOptions.Effects);
                 }
                 if (GameManager.Instance != null)
                 {
@@ -320,7 +298,7 @@ namespace FPSGame
             if (sound != null) sound.Play(DungeonSound.ReloadOut, .52f);
             else if (audioSource != null && reloadSound != null)
             {
-                audioSource.PlayOneShot(reloadSound);
+                audioSource.PlayOneShot(reloadSound, RogueOptions.Effects);
             }
             
             if (WeaponManager.Instance != null && isPlayerWeapon)
@@ -446,6 +424,64 @@ namespace FPSGame
             
             Quaternion spreadRotation = Quaternion.Euler(randomPitch, randomYaw, 0f);
             return spreadRotation * forward;
+        }
+
+        bool FindShotHit(Vector3 origin, Vector3 direction, float distance, out RaycastHit nearestHit)
+        {
+            // 방 트리거, 발사체와 발사자 자신을 건너뛴 첫 번째 충돌을 찾는다.
+            var hits = shotHits;
+            int count = Physics.RaycastNonAlloc(origin, direction, hits, distance, ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length)
+            {
+                hits = Physics.RaycastAll(origin, direction, distance, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+
+            nearestHit = default;
+            float nearest = float.PositiveInfinity;
+            var shooter = transform.root;
+            for (int i = 0; i < count; i++)
+            {
+                var hit = hits[i];
+                var collider = hit.collider;
+                if (hit.distance >= nearest || collider.transform.IsChildOf(shooter)
+                    || collider.GetComponentInParent<Projectile>() != null) continue;
+                if (isPlayerWeapon ? collider.GetComponentInParent<PlayerController>() != null
+                    : DamageTargets.Find(collider)?.Team == DamageTeam.Enemy) continue;
+                nearestHit = hit;
+                nearest = hit.distance;
+            }
+            return nearestHit.collider != null;
+        }
+
+        bool FindGraze(Vector3 origin, Vector3 direction, float distance, out RaycastHit nearestHit)
+        {
+            nearestHit = default;
+            if (distance <= .01f) return false;
+            float radius = pelletsCount > 1 ? .12f : .20f;
+            var hits = grazeHits;
+            int count = Physics.SphereCastNonAlloc(origin, radius, direction, hits, distance, ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length)
+            {
+                hits = Physics.SphereCastAll(origin, radius, direction, distance, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+
+            float nearest = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
+            {
+                var candidate = hits[i];
+                if (candidate.distance <= 0 || candidate.distance >= nearest
+                    || DamageTargets.Find(candidate.collider) is not EnemyAI enemy || enemy.IsDead) continue;
+                // 실제 몸의 가장자리를 다시 겨눠 벽이나 방패 너머로 보정되지 않게 한다.
+                Vector3 offset = Vector3.Lerp(candidate.point, candidate.collider.bounds.center, .095f) - origin;
+                float length = offset.magnitude;
+                if (length <= .01f || length > range || !FindShotHit(origin, offset / length, length + .02f, out var confirmed)
+                    || confirmed.distance > distance + .03f || !ReferenceEquals(DamageTargets.Find(confirmed.collider), enemy)) continue;
+                nearest = candidate.distance;
+                nearestHit = confirmed;
+            }
+            return nearestHit.collider != null;
         }
 
         private void LaunchProjectile(Vector3 origin, Vector3 direction, float shotDamage, float weakPointMultiplier)

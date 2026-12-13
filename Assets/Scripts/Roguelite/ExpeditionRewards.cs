@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace FPSGame
 {
-    public enum ExpeditionReward { None, Gold, Supply, Damage, FastReload, DodgeRound, SniperWeakPoint, Magazine }
+    public enum ExpeditionReward { None, Gold, Supply, Damage, FastReload, DodgeRound, SniperWeakPoint, Magazine, StaminaOnKill, GuardCharm }
 
     public static class ExpeditionRewards
     {
@@ -13,10 +13,14 @@ namespace FPSGame
                 ? new[] { ExpeditionReward.FastReload, ExpeditionReward.DodgeRound, ExpeditionReward.SniperWeakPoint }
                 : new[] { ExpeditionReward.FastReload, ExpeditionReward.DodgeRound };
             int first = random.Next(tactics.Length);
-            int second = (first + 1 + random.Next(tactics.Length - 1)) % tactics.Length;
+            var survival = random.Next(2) == 0 ? ExpeditionReward.StaminaOnKill : ExpeditionReward.GuardCharm;
             var fallback = new[] { ExpeditionReward.Gold, ExpeditionReward.Supply, ExpeditionReward.Damage, ExpeditionReward.Magazine };
-            return new[] { tactics[first], tactics[second], fallback[random.Next(fallback.Length)] };
+            return new[] { tactics[first], survival, fallback[random.Next(fallback.Length)] };
         }
+
+        public static bool IsSurvivalRelic(ExpeditionReward reward) => reward is ExpeditionReward.StaminaOnKill or ExpeditionReward.GuardCharm;
+        public static bool IsWeaponRelic(ExpeditionReward reward) => reward is ExpeditionReward.Damage or ExpeditionReward.FastReload
+            or ExpeditionReward.DodgeRound or ExpeditionReward.SniperWeakPoint;
 
         public static string Title(ExpeditionReward reward) => reward switch
         {
@@ -27,6 +31,8 @@ namespace FPSGame
             ExpeditionReward.DodgeRound => "회피 사격",
             ExpeditionReward.SniperWeakPoint => "저격 조준경",
             ExpeditionReward.Magazine => "탄약 확장 키트",
+            ExpeditionReward.StaminaOnKill => "전투 호흡",
+            ExpeditionReward.GuardCharm => "수호 부적",
             _ => ""
         };
 
@@ -39,6 +45,8 @@ namespace FPSGame
             ExpeditionReward.DodgeRound => "회피 후 2.5초 안에 발사한 첫 사격의 피해 +45%",
             ExpeditionReward.SniperWeakPoint => "저격총으로 머리 부근을 맞히면 피해 +60%",
             ExpeditionReward.Magazine => $"이번 탐험 동안 탄창당 +{RogueliteGame.AmmoRoundsPerLevel}발 · 추가분 즉시 지급",
+            ExpeditionReward.StaminaOnKill => "일반 적을 쓰러뜨릴 때 스태미너 12 회복",
+            ExpeditionReward.GuardCharm => "받는 피해 12% 감소",
             _ => ""
         };
     }

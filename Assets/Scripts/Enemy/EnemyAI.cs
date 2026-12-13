@@ -7,7 +7,7 @@ namespace FPSGame
 {
     // 역할에 따라 거점을 지키거나 측면 이동, 우회, 고지대 저격을 선택
     [RequireComponent(typeof(NavMeshAgent))]
-    public class EnemyAI : MonoBehaviour, IDamageable
+    public partial class EnemyAI : MonoBehaviour, IDamageable
     {
         public float maxHealth = 40, sightRange = 30, attackRange = 12, rotationSpeed = 9;
         public int scoreValue = 100;
@@ -17,6 +17,7 @@ namespace FPSGame
         [Range(0, 1)] public float dropChance = .35f;
         public EnemyRole role;
         public DungeonRegion Region { get; private set; }
+        public EnemyAttackStyle AttackStyle { get; private set; }
         public float CurrentHealth => currentHealth;
         const float ShieldTurnSpeed = 48;
         const float ShieldRetargetInterval = .85f;
@@ -32,7 +33,7 @@ namespace FPSGame
         public bool HasRecentThreat => alerted && Time.time - lastSeenAt < 6;
         public int SimulationTicks { get; private set; }
         public int SightChecks { get; private set; }
-        public bool IsTelegraphing => chargeStarted >= 0;
+        public bool IsTelegraphing => chargeStarted >= 0 || blastStarted >= 0;
         public string CurrentAction { get; private set; }
         public Vector3 ChosenDestination { get; private set; }
         public Vector3 Anchor { get; private set; }
@@ -62,7 +63,7 @@ namespace FPSGame
 
         void Awake() { agent = GetComponent<NavMeshAgent>(); currentHealth = maxHealth; }
         void OnEnable() { alignedSince = visibleSince = -1; }
-        void OnDisable() { HideLaser(); chargeStarted = -1; remainingBurst = 0; alignedSince = visibleSince = -1; }
+        void OnDisable() { CancelAttack(); if (blastMarker != null) blastMarker.enabled = false; alignedSince = visibleSince = -1; }
         void Start()
         {
             var player = FindFirstObjectByType<PlayerController>();
@@ -74,9 +75,10 @@ namespace FPSGame
         }
         public void ConfigureDungeon(float health) { maxHealth = currentHealth = health; }
         public void ConfigureTactics(EnemyRole value, Vector3 center, Vector2 size, Transform[] points,
-            DungeonRegion region = DungeonRegion.Ruins)
+            DungeonRegion region = DungeonRegion.Ruins, EnemyAttackStyle attackStyle = EnemyAttackStyle.Standard)
         {
             role = value; Region = region; roomCenter = center; roomSize = size; Anchor = transform.position; TacticalPoints = points;
+            AttackStyle = attackStyle;
             agent.speed = MoveSpeed;
             agent.acceleration = 14; agent.updateRotation = false; agent.stoppingDistance = .35f;
             sightRange = region == DungeonRegion.Desert ? (role == EnemyRole.Sniper ? 72 : 42)
@@ -88,12 +90,17 @@ namespace FPSGame
             enemyWeapon.projectileSpeed = role == EnemyRole.Sniper ? 45 : 24;
             enemyWeapon.pelletsCount = role == EnemyRole.Flanker ? 2 : 1;
             enemyWeapon.spreadAngle = role == EnemyRole.Flanker ? 4 : role == EnemyRole.Sniper ? 0 : 1;
-            if (IsAshGunner) enemyWeapon.damage = 8;
+            if (IsGunner)
+            {
+                enemyWeapon.fireRate = .15f;
+                enemyWeapon.damage = 4.6f;
+                enemyWeapon.spreadAngle = 2.8f;
+            }
             strafeSign = UnityEngine.Random.value < .5f ? -1 : 1;
         }
 
-        bool IsAshGunner => Region == DungeonRegion.Ash && role == EnemyRole.Rifleman;
-        public int BurstSize => role == EnemyRole.Flanker || role == EnemyRole.Shield ? 1 : IsAshGunner ? 3 : 2;
+        bool IsGunner => AttackStyle == EnemyAttackStyle.Gunner;
+        public int BurstSize => IsGunner ? 5 : role is EnemyRole.Flanker or EnemyRole.Shield ? 1 : 2;
         float StrafeDistance => Region switch { DungeonRegion.Desert => 7, DungeonRegion.Jungle => 3.2f, _ => 4.5f };
         float SniperChargeDuration => Region == DungeonRegion.Desert ? 1.25f : 1.1f;
 
@@ -103,7 +110,7 @@ namespace FPSGame
             EnemyRole.Flanker => Region == DungeonRegion.Jungle ? 4.7f : 4.1f,
             EnemyRole.Sniper => 2.4f,
             EnemyRole.Shield => 2,
-            _ => IsAshGunner ? 2.6f : 3
+            _ => IsGunner ? 2.6f : 3
         };
 
         public void BuildShield(DungeonPalette palette, Material plateMaterial = null)
@@ -144,6 +151,7 @@ namespace FPSGame
         public void SetEncounter(DungeonRoom room, float damageScale)
         {
             encounter = room;
+            encounterDamageScale = damageScale;
             enemyWeapon.damage *= damageScale;
         }
 
@@ -180,10 +188,17 @@ namespace FPSGame
         public DamageTeam Team => DamageTeam.Enemy;
         void Update()
         {
-            if (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive) return;
+            if (RogueliteGame.Instance != null && RogueliteGame.Instance.CinematicActive) { CancelAttack(); return; }
             SimulationTicks++;
-            if (isDead || playerTransform == null || GameManager.Instance == null || GameManager.Instance.IsGameOver()) { Stop(); HideLaser(); return; }
-            if (encounter != null && !RogueliteGame.Instance.IsPlaying) { Stop(); return; }
+            if (isDead || playerTransform == null || GameManager.Instance == null || GameManager.Instance.IsGameOver()
+                || (encounter != null && !RogueliteGame.Instance.IsPlaying)) { Stop(); CancelAttack(); return; }
+            if (blastMarker != null && blastStarted < 0 && Time.time >= blastFadeAt) blastMarker.enabled = false;
+            if (blastStarted >= 0)
+            {
+                if (encounter != null && !encounter.CanAttackPlayer) CancelAttack();
+                else UpdateAreaAttack();
+                return;
+            }
             if (encounter != null && agent.enabled && agent.isOnNavMesh && agent.velocity.sqrMagnitude > .45f)
             {
                 stepTravel += agent.velocity.magnitude * Time.deltaTime;
@@ -210,25 +225,29 @@ namespace FPSGame
             // 머리만 보이고 총구는 엄폐물에 가려진 경우에도 위치를 바꿈
             bool visible = distance <= sightRange && HasSight(muzzle.position);
             if (visible) { lastKnownPlayer = playerTransform.position; lastSeenAt = Time.time; }
-            else if (Time.time - lastSeenAt > 5) { alerted = false; alignedSince = visibleSince = -1; HideLaser(); Patrol(); return; }
+            else if (Time.time - lastSeenAt > 5) { alerted = false; alignedSince = visibleSince = -1; CancelAttack(); Patrol(); return; }
             distance = Vector3.Distance(transform.position, TacticalTarget);
             MoveTactically(visible, distance);
             Vector3 horizontal = TacticalTarget - transform.position; horizontal.y = 0;
             if (HasShield) TurnShield(horizontal);
             else if (horizontal.sqrMagnitude > .001f)
                 transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), Time.deltaTime * rotationSpeed);
-            if (!visible || enemyWeapon == null) { alignedSince = visibleSince = -1; chargeStarted = -1; remainingBurst = 0; HideLaser(); return; }
+            if (!visible || enemyWeapon == null || (encounter != null && !encounter.CanAttackPlayer))
+            { alignedSince = visibleSince = -1; CancelAttack(); return; }
             if (visibleSince < 0) visibleSince = Time.time;
             float targetAngle = Vector3.Angle(transform.forward, horizontal);
-            if (HasShield && targetAngle > 25) { alignedSince = -1; return; }
+            if (HasShield && targetAngle > 25) { alignedSince = -1; CancelAttack(); return; }
             Vector3 direction = PlayerAimPoint - muzzle.position;
             if (direction.sqrMagnitude > .001f)
                 enemyWeapon.transform.rotation = Quaternion.Slerp(enemyWeapon.transform.rotation, Quaternion.FromToRotation(muzzle.forward, direction.normalized) * enemyWeapon.transform.rotation, Time.deltaTime * rotationSpeed);
-            bool aligned = Vector3.Angle(muzzle.forward, direction) <= aimToleranceDegrees && targetAngle <= 12;
-            if (!aligned) { alignedSince = -1; chargeStarted = -1; HideLaser(); return; }
+            float tolerance = aimToleranceDegrees + (IsGunner && remainingBurst > 0 ? 2 : 0);
+            bool aligned = Vector3.Angle(muzzle.forward, direction) <= tolerance && targetAngle <= 12;
+            if (!aligned) { alignedSince = -1; CancelAttack(); return; }
             if (alignedSince < 0) alignedSince = Time.time;
             if (Time.time < firstAttackAt || Time.time - visibleSince < .35f || Time.time - alignedSince < aimHoldTime) return;
-            if (role == EnemyRole.Sniper) SniperAttack(muzzle); else BurstAttack();
+            if (role == EnemyRole.Sniper) SniperAttack(muzzle);
+            else if (AttackStyle == EnemyAttackStyle.Grenadier && distance is >= 4 and <= 21) BeginAreaAttack();
+            else BurstAttack();
         }
 
         // 발견 전에도 움직이고 둘러봄. 플레이어 위치를 계속 따라보지는 않음
@@ -335,9 +354,9 @@ namespace FPSGame
             }
             else
             {
-                CurrentAction = IsAshGunner ? "보루 엄호 사격" : "엄폐 지점 방어";
+                CurrentAction = IsGunner ? "보루 엄호 사격" : "엄폐 지점 방어";
                 if (!visible) MoveTo(BestPosition(false));
-                else if (!IsAshGunner && distance < 7) MoveTo(transform.position + away * 3 + side * 2);
+                else if (!IsGunner && distance < 7) MoveTo(transform.position + away * 3 + side * 2);
                 else Stop();
             }
         }
@@ -369,28 +388,39 @@ namespace FPSGame
         void BurstAttack()
         {
             if (Time.time < nextBurstAt || Time.time < nextShotAt) return;
-            int count = remainingBurst == 0 ? BurstSize : remainingBurst;
-            if (encounter != null && !encounter.TryBeginAttack(this, (count - 1) * enemyWeapon.fireRate + .2f)) return;
-            if (remainingBurst == 0) remainingBurst = count;
+            if (remainingBurst == 0)
+            {
+                if (encounter != null && !encounter.TryBeginAttack(this, (BurstSize - 1) * enemyWeapon.fireRate + .35f, IsGunner)) return;
+                remainingBurst = BurstSize;
+                if (IsGunner) Stop();
+            }
+            if (IsGunner) CurrentAction = "기관총 연사";
             if (!enemyWeapon.Fire()) return;
             ShotsFired++;
             remainingBurst--; nextShotAt = Time.time + enemyWeapon.fireRate;
             if (remainingBurst == 0)
-                nextBurstAt = Time.time + (IsAshGunner ? 4.25f : HasShield ? 4.1f
+            {
+                encounter?.EndAttack(this);
+                nextBurstAt = Time.time + (IsGunner ? 4.05f : HasShield ? 4.1f
                     : role == EnemyRole.Skirmisher ? 3.3f : role == EnemyRole.Flanker ? 3.2f : 3) + Random.Range(0, .7f);
+            }
         }
         void SniperAttack(Transform muzzle)
         {
             if (Time.time < nextBurstAt) { HideLaser(); return; }
             if (chargeStarted < 0)
             {
-                if (encounter != null && !encounter.TryBeginAttack(this, SniperChargeDuration + .2f)) return;
+                if (encounter != null && !encounter.TryBeginAttack(this, SniperChargeDuration + .2f, true)) return;
                 chargeStarted = Time.time;
                 DungeonAudio.Current?.PlayAt(DungeonSound.SnipeWarning, muzzle.position, .66f, 70, 1, 62);
             }
             ShowLaser(muzzle);
             if (Time.time - chargeStarted < SniperChargeDuration) return;
-            if (enemyWeapon.Fire()) { ShotsFired++; nextBurstAt = Time.time + 4.5f + Random.Range(0, .7f); chargeStarted = -1; HideLaser(); }
+            if (enemyWeapon.Fire())
+            {
+                ShotsFired++; nextBurstAt = Time.time + 4.5f + Random.Range(0, .7f);
+                chargeStarted = -1; HideLaser(); encounter?.EndAttack(this);
+            }
         }
         bool HasSight(Vector3 origin)
         {
@@ -415,8 +445,7 @@ namespace FPSGame
             {
                 var root = new GameObject("Sniper Aim Warning"); root.transform.SetParent(transform);
                 laser = root.AddComponent<LineRenderer>(); laser.positionCount = 2; laser.useWorldSpace = true; laser.startWidth = laser.endWidth = .025f;
-                if (laserMaterial == null) laserMaterial = new Material(Shader.Find("Sprites/Default"));
-                laser.sharedMaterial = laserMaterial;
+                laser.sharedMaterial = TelegraphMaterial;
             }
             laser.enabled = true;
             Color color = Color.Lerp(new Color(1, .55f, .15f, .5f), new Color(1, .08f, .04f, .9f), (Time.time - chargeStarted) / SniperChargeDuration);
@@ -458,7 +487,7 @@ namespace FPSGame
         {
             isDead = true;
             if (shieldPlate != null) shieldPlate.GetComponent<Collider>().enabled = false;
-            HideLaser();
+            CancelAttack();
             DungeonAudio.Current?.PlayAt(DungeonSound.BonesFall, transform.position + Vector3.up * .65f, .56f, 29, 1, 125);
             
             if (agent != null)
