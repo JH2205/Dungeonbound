@@ -32,8 +32,7 @@ namespace FPSGame
 
         void BuildColossus(DungeonGenerator generator)
         {
-            var shader = Shader.Find("Universal Render Pipeline/Unlit");
-            colossusGlow = new Material(shader) { color = new Color(1, .43f, .09f) };
+            colossusGlow = CreateColossusGlowMaterial(generator);
             colossusUpper = Pivot(transform, "Upper Body", Vector3.up * 5.4f);
 
             foreach (int side in new[] { -1, 1 })
@@ -110,6 +109,24 @@ namespace FPSGame
             var weakPoint = point.gameObject.AddComponent<ColossusHitZone>();
             weakPoint.Configure(health, lit);
             return weakPoint;
+        }
+
+        static Material CreateColossusGlowMaterial(DungeonGenerator generator)
+        {
+            var glowColor = new Color(1, .43f, .09f);
+            var unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (unlit != null)
+                return new Material(unlit) { color = glowColor };
+            // 독립 빌드에서 미참조 Unlit 셰이더가 제거되면 이미 포함된 포탈 재질(URP/Lit)을 복제해 발광색을 적용한다.
+            if (generator != null && generator.palette != null && generator.palette.portal != null)
+            {
+                var lit = new Material(generator.palette.portal) { color = glowColor };
+                lit.SetColor("_BaseColor", glowColor);
+                lit.EnableKeyword("_EMISSION");
+                lit.SetColor("_EmissionColor", glowColor * 1.6f);
+                return lit;
+            }
+            return new Material(Shader.Find("Sprites/Default")) { color = glowColor };
         }
 
         GameObject GlowShape(Transform parent, string name, Vector3 position, Vector3 size)
